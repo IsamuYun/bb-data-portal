@@ -26,7 +26,7 @@ export type ProfileModel = {
   /** "资料依据…" footnote. */
   sources: string;
   /** Tighter type/spacing for a page whose content would not fit one Letter page otherwise. */
-  dense: { page1: boolean; /** 0 normal, 1 dense, 2 tight (long family history). */ page2: 0 | 1 | 2 };
+  dense: { page1: boolean; /** 0 normal, 1 dense, 2 tight (long family history), 3 compact (PDF only, by measuring). */ page2: 0 | 1 | 2 | 3 };
 };
 
 /** Characters of body text each page holds at the template's spacing (measured on the 19161/22199 samples). */
@@ -36,7 +36,7 @@ const PAGE2_TIGHT = 600;
 const chars = (xs: string[]) => xs.reduce((n, x) => n + x.length, 0);
 
 export type CarrierBlock =
-  | { kind: "carrier"; heading: string; items: { gene: string; disease: string; diseaseEn: string; result: string; variant: string; /** Qualifier of a non-plain result ("静默携带者"); empty for a plain carrier. */ status: string }[]; note: string }
+  | { kind: "carrier"; heading: string; items: { gene: string; disease: string; diseaseEn: string; result: string; variant: string; /** Qualifier of a non-plain result ("静默携带者"); empty for a plain carrier. */ status: string; /** A POSITIVE finding: shown as a warning. */ alert?: boolean }[]; note: string }
   | { kind: "none"; heading: string; note: string }
   | { kind: "unknown"; heading: string; note: string };
 
@@ -112,7 +112,31 @@ const isoToCn = (iso: string) => {
 };
 
 /** Result as printed (cryobank "SILENT CARRIER", Fairfax "Possible Carrier") → qualifier shown next to the disease. */
+/** Status of a POSITIVE row ("POSITIVE - SEE INTERPRETATION") whose interpretation names no genotype. */
+export const POSITIVE_STATUS = "阳性 · 需重点关注（本人可能受影响）";
+/** Explains POSITIVE under the carrier list whenever one is shown. */
+export const POSITIVE_NOTE =
+  "“阳性”不同于普通携带（只有一个基因拷贝有变异）：该基因的两个拷贝都检出变异（纯合或复合杂合），或男性的 X 连锁基因检出变异（半合子），捐献者本人可能受影响；部分轻型变异也可能不致病。请务必查看原始报告的解读并咨询遗传咨询师。";
+
+/**
+ * POSITIVE status worded from the lab's interpretation: "This individual is homozygous / hemizygous for …" or
+ * "heterozygous for … and heterozygous for …" / "Positive for the pathogenic variant … and the pathogenic variant …"
+ * (two variants, as the variant column also lists).
+ */
+export function positiveStatus(interpretation: string, variant: string): string {
+  // Mild variants: the lab says the genotype is not expected to cause disease (BTD D444H, SERPINA1 SS).
+  const effect = /not expected to result in a disease|not associated with an increased risk for clinical disease/i.test(interpretation)
+    ? "报告认为预计不致病"
+    : "本人可能受影响";
+  if (/\bhemizygous\b/i.test(interpretation)) return `阳性 · 半合子（X连锁），${effect}`;
+  if (/\bhomozygous\b/i.test(interpretation)) return `阳性 · 纯合变异，${effect}`;
+  if (/heterozygous for .+ and heterozygous for|variant .+ and the (?:likely )?pathogenic variant/i.test(interpretation) || /,/.test(variant))
+    return `阳性 · 同一基因两个变异，${effect}`;
+  return POSITIVE_STATUS;
+}
+
 export function carrierStatus(result: string): string {
+  if (/positive/i.test(result)) return POSITIVE_STATUS;
   if (/silent/i.test(result)) return "静默携带者";
   if (/possible/i.test(result)) return "可能携带者";
   if (/increased/i.test(result)) return "携带风险升高";
@@ -168,9 +192,20 @@ function manualCarrierBlock(m: ManualCarriers): CarrierBlock {
   const panel = scrubSource(m.panel);
   if (m.kind === "none" || !m.items.length) return { kind: "none", heading: "未检出携带者", note: `检测项目：${panel || "基因携带者筛查"}。` };
   const items = m.items
-    .map((it) => ({ gene: it.gene.trim(), disease: it.disease.trim(), diseaseEn: (it.diseaseEn ?? "").trim(), result: "", variant: "", status: (it.status ?? "").trim() }))
-    .sort((a, b) => a.gene.localeCompare(b.gene));
-  return { kind: "carrier", heading: `携带者阳性 · ${cnCount(items.length)}项结果`, items, note: `结果来源：${panel || "基因携带者筛查报告"}（结果摘要）。` };
+    .map((it) => {
+      const status = (it.status ?? "").trim();
+      return { gene: it.gene.trim(), disease: it.disease.trim(), diseaseEn: (it.diseaseEn ?? "").trim(), result: "", variant: "", status, alert: /阳性|positive/i.test(status) };
+    })
+    .sort((a, b) => Number(b.alert) - Number(a.alert) || a.gene.localeCompare(b.gene));
+  return carrierResult(items, panel);
+}
+
+function carrierResult(items: Extract<CarrierBlock, { kind: "carrier" }>["items"], panel: string): CarrierBlock {
+  const alerts = items.filter((it) => it.alert).length;
+  const source = `结果来源：${panel || "基因携带者筛查报告"}（结果摘要）。`;
+  return alerts
+    ? { kind: "carrier", heading: `筛查阳性 · ${cnCount(items.length)}项结果（${cnCount(alerts)}项需重点关注）`, items, note: `${POSITIVE_NOTE}${source}` }
+    : { kind: "carrier", heading: `携带者阳性 · ${cnCount(items.length)}项结果`, items, note: source };
 }
 
 /** Whether the record's carrier screening needs the edit page: a report exists but its result was not extracted. */
@@ -190,10 +225,13 @@ function carrierBlock(data: Data, zh: Data | null): CarrierBlock {
       const o = (c ?? {}) as Record<string, unknown>;
       const diseaseEn = str(o.disease) || en[i] || "";
       const disease = cn.length === carriers.length && cn[i] ? cn[i] : diseaseEn;
-      return { gene: str(o.gene), disease, diseaseEn: disease === diseaseEn ? "" : diseaseEn, result: str(o.result), variant: str(o.variant), status: carrierStatus(`${str(o.result)} ${str(o.variant)}`) };
+      const alert = /positive/i.test(str(o.result));
+      const status = alert ? positiveStatus(str(o.interpretation), str(o.variant)) : carrierStatus(`${str(o.result)} ${str(o.variant)}`);
+      return { gene: str(o.gene), disease, diseaseEn: disease === diseaseEn ? "" : diseaseEn, result: str(o.result), variant: str(o.variant), status, alert };
     });
-    items.sort((a, b) => a.gene.localeCompare(b.gene));
-    return { kind: "carrier", heading: `携带者阳性 · ${cnCount(items.length)}项结果`, items, note: `结果来源：${panel || "基因携带者筛查报告"}（结果摘要）。` };
+    // POSITIVE findings first: they are the ones a reader must not miss.
+    items.sort((a, b) => Number(b.alert) - Number(a.alert) || a.gene.localeCompare(b.gene));
+    return carrierResult(items, panel);
   }
   if (panel) return { kind: "unknown", heading: "筛查结果待人工整理", note: `报告为 ${panel}，暂不支持自动提取，请查看原始报告。` };
   return { kind: "unknown", heading: "暂无基因筛查数据", note: "尚未采集到基因携带者筛查报告。" };

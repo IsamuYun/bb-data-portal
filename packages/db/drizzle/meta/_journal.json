@@ -57,6 +57,20 @@
       "when": 1794935519005,
       "tag": "0007_records_availability",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795471377647,
+      "tag": "0008_cryobank_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795493120068,
+      "tag": "0009_availability_missing",
+      "breakpoints": true
     }
   ]
 }

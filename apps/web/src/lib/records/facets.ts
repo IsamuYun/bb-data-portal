@@ -99,7 +99,7 @@ export const CARRIER_LABEL: Record<CarrierStatus, string> = { none: "未检出",
 export const AVAIL: FacetOption[] = [
   { value: "available", label: "可购买" },
   { value: "unavailable", label: "不可用（售罄或已下架）" },
-  { value: "sold_out", label: "已售罄（试管数为 0）" },
+  { value: "sold_out", label: "已售罄（无库存或已不在官网目录）" },
   { value: "delisted", label: "已下架（来源页已不存在）" },
   { value: "unknown", label: "未知" },
 ];

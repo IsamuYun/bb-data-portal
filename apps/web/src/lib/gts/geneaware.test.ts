@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import React from "react";
 import { Document, Page, Text, renderToBuffer } from "@react-pdf/renderer";
 import { gtsFieldsFromPdf } from "./apply";
-import { findGeneAwarePanel, parseGeneAware, type PdfTextItem } from "./geneaware";
+import { findGeneAwarePanel, GTS_PARSER_VERSION, parseGeneAware, type GeneAwareCarrier, type PdfTextItem } from "./geneaware";
 
 /** Rows of [x, text] at a given y — mirrors the item positions pdf.js reports for the Baylor report. */
 type Spec = [y: number, ...cells: [x: number, text: string][]];
@@ -60,19 +60,91 @@ const report19161 = [
   ),
 ];
 
+/** Structured fields only; the interpretation text is asserted in its own test. */
+const fieldsOf = (cs: GeneAwareCarrier[] | undefined) => cs?.map((c) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== "interpretation")));
+
+/** One-page report with the given panel title / overall result and Results Summary rows. */
+const summary = (title: string, overall: string, ...rows: Spec[]) => [
+  page(
+    ...HEADER,
+    [604, [33, title], [457, overall]],
+    [575, [29, "Results Summary"]],
+    [550, [36, "Disease / Gene / Risk Details"], [432, "Donor 22280"]],
+    ...rows,
+    [443, [29, "Comments"]],
+    ...FOOTER,
+  ),
+];
+
+describe("parseGeneAware: other GeneAware panels", () => {
+  it("reads the Comprehensive+ panel (same layout as Expanded Plus; donor 22280)", () => {
+    const r = parseGeneAware(
+      summary(
+        "GeneAware Comprehensive+ (611) (611 genes)",
+        "CARRIER",
+        [535, [36, "Glycogen storage disease, type II / Pompe disease"], [432, "CARRIER"]],
+        [523, [36, "GAA"], [53, "- Reproductive Risk: 1 in 530"], [432, "c.841C>T (p.R281W)"]],
+        [512, [36, "Inheritance Pattern: Autosomal recessive"], [432, "Heterozygous"]],
+      ),
+    );
+    expect(r?.panel).toBe("GeneAware Comprehensive+ (611) (611 genes)");
+    expect(fieldsOf(r?.carriers)).toEqual([
+      { gene: "GAA", disease: "Glycogen storage disease, type II / Pompe disease", result: "CARRIER", variant: "c.841C>T (p.R281W)", zygosity: "Heterozygous", inheritance: "Autosomal recessive", reproductiveRisk: "1 in 530" },
+    ]);
+  });
+
+  it("keeps the lab's interpretation printed under each row", () => {
+    const r = parseGeneAware(
+      summary(
+        "GeneAware Comprehensive+ (611) (611 genes)",
+        "CARRIER",
+        [535, [36, "Glycogen storage disease, type II / Pompe disease"], [432, "CARRIER"]],
+        [523, [36, "GAA"], [53, "- Reproductive Risk: 1 in 530"], [432, "c.841C>T (p.R281W)"]],
+        [512, [36, "Inheritance Pattern: Autosomal recessive"], [432, "Heterozygous"]],
+        [494, [53, "This individual is a heterozygous carrier for the likely pathogenic c.841C>T (p.R281W) variant in the GAA gene."]],
+        [485, [53, "Genetic counseling is recommended."]],
+      ),
+    );
+    expect(r?.carriers[0].interpretation).toBe("This individual is a heterozygous carrier for the likely pathogenic c.841C>T (p.R281W) variant in the GAA gene. Genetic counseling is recommended.");
+  });
+
+  it("returns [] for a negative full panel", () => {
+    expect(parseGeneAware(summary("GeneAware Comprehensive+ (611) (611 genes)", "NEGATIVE"))?.carriers).toEqual([]);
+  });
+
+  it("leaves an INCONCLUSIVE row to manual review instead of reporting no carrier (donor 22578)", () => {
+    const pages = summary(
+      "GeneAware Custom Panel (1 gene)",
+      "CARRIER",
+      [516, [37, "Factory VIII deficiency / Hemophilia A"], [431, "INCONCLUSIVE"]],
+      [505, [37, "F8"]],
+      [495, [37, "Inheritance Pattern: X-linked"]],
+    );
+    expect(parseGeneAware(pages)).toBeNull();
+  });
+
+  it("leaves a negative Custom Panel (1–3 genes, not a carrier screening) to manual review", () => {
+    expect(parseGeneAware(summary("GeneAware Custom Panel (1 gene)", "NEGATIVE"))).toBeNull();
+  });
+
+  it("does not report no carrier when the overall result is CARRIER but no row was read", () => {
+    expect(parseGeneAware(summary("GeneAware Comprehensive+ (611) (611 genes)", "CARRIER"))).toBeNull();
+  });
+});
+
 describe("parseGeneAware", () => {
   it("extracts only the CARRIER rows of the Results Summary", () => {
     const r = parseGeneAware(report19161);
     expect(r?.panel).toBe("GeneAware Expanded Plus Panel (445 genes)");
     expect(r?.overall).toBe("CARRIER");
-    expect(r?.carriers).toEqual([
+    expect(fieldsOf(r?.carriers)).toEqual([
       { gene: "GJB2", disease: "Nonsyndromic hearing loss, GJB2-related", result: "CARRIER", variant: "c.109G>A (p.V37I)", zygosity: "Heterozygous", inheritance: "Autosomal recessive", reproductiveRisk: "1 in 170" },
       { gene: "ETHE1", disease: "Ethylmalonic encephalopathy", result: "CARRIER", variant: "c.554T>G (p.L185R)", zygosity: "Heterozygous", inheritance: "Autosomal recessive", reproductiveRisk: "1 in 2000" },
       { gene: "GLDC", disease: "Glycine encephalopathy, GLDC-related", result: "CARRIER", variant: "c.1194C>G (p.Y398*)", zygosity: "Heterozygous", inheritance: "Autosomal recessive", reproductiveRisk: "1 in 540" },
     ]);
   });
 
-  it("keeps SILENT CARRIER, skips POSITIVE rows, joins wrapped variants and follows the table onto the next page", () => {
+  it("keeps SILENT CARRIER and POSITIVE rows, joins wrapped variants and follows the table onto the next page", () => {
     const pages = [
       page([500, [23, "RESULTS:"]], [432, [31, "46,XY"]]), // karyotype report first (donor 19414 layout)
       page(
@@ -106,6 +178,8 @@ describe("parseGeneAware", () => {
     const r = parseGeneAware(pages);
     expect(r?.carriers.map((c) => [c.gene, c.result, c.variant])).toEqual([
       ["HBA1/HBA2", "SILENT CARRIER", "-a/aa"],
+      // POSITIVE (two variants in PAH: the donor may be affected) is a finding too and must not be dropped.
+      ["PAH", "POSITIVE - SEE INTERPRETATION", "c.165T>G (p.F55L), c.1139C>T; (p.T380M)"],
       ["BCHE", "CARRIER", "c.293A>G (p.D98G); (Legacy name; D70G, A variant)"],
       ["BTD", "CARRIER", "c.1330G>C (p.D444H)"],
     ]);
@@ -158,8 +232,9 @@ describe("gtsFieldsFromPdf", () => {
     const pdf = await renderToBuffer(doc);
     const fields = await gtsFieldsFromPdf(new Uint8Array(pdf));
     expect(fields).toEqual({
+      gtsParserVersion: GTS_PARSER_VERSION,
       gtsPanel: "GeneAware Expanded Plus Panel (445 genes)",
-      gtsCarriers: [{ gene: "GCDH", disease: "Glutaric acidemia, type I", result: "CARRIER", variant: "c.680G>C (p.R227P)", zygosity: "Heterozygous", inheritance: "Autosomal recessive", reproductiveRisk: "1 in 450" }],
+      gtsCarriers: [{ gene: "GCDH", disease: "Glutaric acidemia, type I", result: "CARRIER", variant: "c.680G>C (p.R227P)", zygosity: "Heterozygous", inheritance: "Autosomal recessive", reproductiveRisk: "1 in 450", interpretation: "This individual is a heterozygous carrier." }],
       gtsCarrierDiseases: ["Glutaric acidemia, type I"],
     });
   });

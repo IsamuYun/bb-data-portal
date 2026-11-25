@@ -13,21 +13,33 @@
       .msg { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: #f3f3f3; white-space: pre-wrap; }
       .ok { background: #e6f7ec; color: #116632; } .err { background: #fdecec; color: #9a1b1b; }
       code { background: #f3f3f3; padding: 1px 4px; border-radius: 4px; }
+      .profiles { list-style: none; padding: 0; margin: 8px 0 0; }
+      .profiles li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 6px; }
+      .profiles li.active { border-color: #116632; background: #f3fbf6; }
+      .profiles .info { flex: 1; min-width: 0; } .profiles .info small { display: block; color: #666; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .profiles button { margin: 0; padding: 4px 10px; font-size: 13px; }
+      .tag { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #dcfce7; color: #166534; margin-left: 4px; }
     </style>
   </head>
   <body>
     <h1>BB Collector 设置</h1>
     <div id="status" class="msg"></div>
 
-    <h2>配对</h2>
+    <h2>已保存的配对</h2>
+    <p>可以同时保存多个环境（如本地与线上），插件只向“当前”环境领取任务；在这里或弹窗里一键切换，无需重新配对。</p>
+    <ul id="profiles" class="profiles"></ul>
+
+    <h2>添加 / 更新配对</h2>
+    <p>同一服务器地址再次配对会替换原来的配对；新配对自动设为当前环境。</p>
     <label for="serverUrl">服务器地址</label>
-    <input id="serverUrl" placeholder="http://localhost:3000" />
+    <input id="serverUrl" placeholder="http://localhost:3002 或 https://你的域名" />
+    <label for="label">环境名称</label>
+    <input id="label" placeholder="留空则自动：本地 / 线上" />
     <label for="deviceName">设备名称</label>
     <input id="deviceName" placeholder="例如：办公室 Chrome" />
     <label for="code">配对码（后台“设备”页生成）</label>
     <input id="code" placeholder="例如 7K3MQ2" autocomplete="off" />
     <button id="pair">配对</button>
-    <button id="unpair" class="secondary">解除配对</button>
     <div id="msg" class="msg" hidden></div>
 
     <h2>说明</h2>

@@ -44,6 +44,7 @@ const s = StyleSheet.create({
   dis: { flex: 1, fontSize: 9 },
   en: { fontSize: 7.5, color: C.muted },
   note: { fontSize: 7, marginTop: 7 },
+  alert: { fontSize: 7.5, color: "#a32020" },
   hRow: { flexDirection: "row", marginTop: 8, paddingHorizontal: 8 },
   hL: { width: 100, fontSize: 9 },
   hV: { flex: 1, fontSize: 9, lineHeight: 1.5 },
@@ -55,7 +56,8 @@ const s = StyleSheet.create({
   src: { fontSize: 7, color: C.muted, lineHeight: 1.5, marginTop: 12 },
   empty: { fontSize: 8.5, color: C.muted, marginTop: 9 },
   // Variants for a page with more text than the template (ProfileModel.dense).
-  photoD: { height: ((W - 8) / 3) * 0.82 },
+  // Photos shrink uniformly (never cropped harder or squashed): 95% dense, 90% compact.
+  photoD: { width: ((W - 8) / 3) * 0.95, height: ((W - 8) / 3) * (300 / 290) * 0.95 },
   paraD: { fontSize: 8.5, lineHeight: 1.55, marginTop: 6 },
   cardD: { paddingVertical: 6, marginTop: 7 },
   kvD: { marginVertical: 2.5 },
@@ -69,6 +71,22 @@ const s = StyleSheet.create({
   cRowT: { paddingVertical: 2.5 },
   fRowT: { paddingVertical: 2 },
   fTextT: { fontSize: 7.5, lineHeight: 1.35 },
+  // Page 1 that still overflows when dense (level 2, chosen only by measuring in renderProfilePdf).
+  photoC: { width: ((W - 8) / 3) * 0.9, height: ((W - 8) / 3) * (300 / 290) * 0.9 },
+  kidC: { width: ((W * 0.43 - 12 - 6) / 3) * 0.9, height: ((W * 0.43 - 12 - 6) / 3) * 0.9 },
+  kidsC: { paddingTop: 10, paddingBottom: 6 },
+  kidsCapC: { marginTop: 6 },
+  capC: { marginTop: 3, marginBottom: 6 },
+  paraC: { fontSize: 8, lineHeight: 1.45, marginTop: 4 },
+  cardC: { paddingVertical: 4, marginTop: 5 },
+  kvC: { marginVertical: 1.5 },
+  // Page 2 that still overflows at level 2 (level 3, chosen only by measuring in renderProfilePdf).
+  pageC: { paddingBottom: 36 },
+  hRowC: { marginTop: 3 },
+  hTextC: { fontSize: 8, lineHeight: 1.35 },
+  fTextC: { fontSize: 7, lineHeight: 1.3 },
+  riskC: { fontSize: 7.5, lineHeight: 1.35, marginTop: 5 },
+  srcC: { marginTop: 5, lineHeight: 1.35 },
   foot: { position: "absolute", left: PX, right: PX, bottom: 20, flexDirection: "row", justifyContent: "space-between", fontSize: 7, color: C.muted },
 });
 
@@ -122,29 +140,39 @@ function Footer({ m }: { m: ProfileModel }) {
   );
 }
 
-function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
+/**
+ * Layout density per sheet. The model's guess (ProfileModel.dense) is only a hint for the HTML version; the PDF
+ * measures: page 1 0 normal / 1 dense / 2 compact, page 2 0 normal / 1 dense / 2 tight / 3 compact.
+ */
+type Dense = { page1: 0 | 1 | 2; page2: 0 | 1 | 2 | 3 };
+
+/** The two-page profile; `only` renders a single page of it, to measure whether that page fits (see renderProfilePdf). */
+function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: ProfileImages; dense: Dense; only?: 1 | 2 }) {
   const c = m.carriers;
-  const d1 = m.dense.page1;
-  const d2 = m.dense.page2 > 0;
-  const t2 = m.dense.page2 > 1;
+  const d1 = dense.page1 > 0;
+  const c1 = dense.page1 > 1;
+  const d2 = dense.page2 > 0;
+  const t2 = dense.page2 > 1;
+  const c2 = dense.page2 > 2;
   return (
     <Document title={`Babiology Family | Donor ${m.donorNo}`} author="Babiology Family">
-      <Page size="LETTER" style={s.page}>
+      {only === 2 ? null : (
+      <Page size="LETTER" style={[s.page, c1 ? s.pageC : {}]}>
         <Header m={m} title={`Donor ${m.donorNo}${m.title ? ` / ${m.title}` : ""}`} />
-        <View style={slots(m.adultPhotos.length) < 3 ? [s.photos, s.photosFew] : s.photos}>
+        <View style={slots(m.adultPhotos.length) < 3 || d1 ? [s.photos, s.photosFew] : s.photos}>
           {range(slots(m.adultPhotos.length)).map((i) => (
-            <Photo key={i} images={images} id={m.adultPhotos[i]?.id} style={d1 ? { ...s.photo, ...s.photoD } : s.photo} />
+            <Photo key={i} images={images} id={m.adultPhotos[i]?.id} style={{ ...s.photo, ...(d1 ? s.photoD : {}), ...(c1 ? s.photoC : {}) }} />
           ))}
         </View>
-        <Text style={s.cap}>成年照片</Text>
+        <Text style={[s.cap, c1 ? s.capC : {}]}>成年照片</Text>
         <View style={s.mid} wrap={false}>
-          <View style={s.kids}>
+          <View style={[s.kids, c1 ? s.kidsC : {}]}>
             <View style={s.kidsRow}>
               {range(slots(m.childPhotos.length)).map((i) => (
-                <Photo key={i} images={images} id={m.childPhotos[i]?.id} style={s.kid} />
+                <Photo key={i} images={images} id={m.childPhotos[i]?.id} style={c1 ? { ...s.kid, ...s.kidC } : s.kid} />
               ))}
             </View>
-            <Text style={s.kidsCap}>童年照片</Text>
+            <Text style={[s.kidsCap, c1 ? s.kidsCapC : {}]}>童年照片</Text>
           </View>
           <View style={s.basics}>
             {m.basics.map((b) => (
@@ -155,11 +183,11 @@ function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
             ))}
           </View>
         </View>
-        <Section zh="教育与职业" en="EDUCATION & WORK" />
+        <Section zh="教育与职业" en="EDUCATION & WORK" tight={c1} />
         {m.education.length ? (
-          <View style={[s.card, d1 ? s.cardD : {}]}>
+          <View style={[s.card, d1 ? s.cardD : {}, c1 ? s.cardC : {}]}>
             {m.education.map((e) => (
-              <View key={e.label} style={[s.kv, d1 ? s.kvD : {}]}>
+              <View key={e.label} style={[s.kv, d1 ? s.kvD : {}, c1 ? s.kvC : {}]}>
                 <Text style={s.kvL}>{e.label}</Text>
                 <T style={s.kvV}>{e.value}</T>
               </View>
@@ -168,12 +196,14 @@ function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
         ) : (
           <Text style={s.empty}>暂无教育与职业信息。</Text>
         )}
-        <Section zh="兴趣与个人亮点" en="INTERESTS & PERSONALITY" />
-        {m.interests.length ? m.interests.map((p, i) => <T key={i} style={[s.para, d1 ? s.paraD : {}]}>{p}</T>) : <Text style={s.empty}>暂无。</Text>}
+        <Section zh="兴趣与个人亮点" en="INTERESTS & PERSONALITY" tight={c1} />
+        {m.interests.length ? m.interests.map((p, i) => <T key={i} style={[s.para, d1 ? s.paraD : {}, c1 ? s.paraC : {}]}>{p}</T>) : <Text style={s.empty}>暂无。</Text>}
         <Footer m={m} />
       </Page>
+      )}
 
-      <Page size="LETTER" style={s.page}>
+      {only === 1 ? null : (
+      <Page size="LETTER" style={[s.page, c2 ? s.pageC : {}]}>
         <Header m={m} title="健康与遗传资料" />
         <Section zh="遗传携带筛查" en="GENETIC CARRIER SCREENING" tight={t2} />
         <View style={[s.carrier, t2 ? s.carrierT : {}]} wrap={false}>
@@ -185,7 +215,7 @@ function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
                   <Text style={s.dis} hyphenationPenalty={NO_HYPHEN}>
                     {breakable(it.disease)}
                     {it.diseaseEn ? <Text style={s.en}>{breakable(`（${it.diseaseEn}）`)}</Text> : null}
-                    {it.status ? <Text style={s.en}>{` · ${it.status}`}</Text> : null}
+                    {it.status ? <Text style={it.alert ? s.alert : s.en}>{it.alert ? `\n${it.status}` : ` · ${it.status}`}</Text> : null}
                   </Text>
                 </View>
               ))
@@ -195,9 +225,9 @@ function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
         <Section zh="个人健康记录" en="PERSONAL HEALTH" tight={t2} />
         {m.personalHealth.length ? (
           m.personalHealth.map((h) => (
-            <View key={h.label} style={[s.hRow, d2 ? s.hRowD : {}]} wrap={false}>
-              <T style={s.hL}>{h.label}</T>
-              <T style={s.hV}>{h.text}</T>
+            <View key={h.label} style={[s.hRow, d2 ? s.hRowD : {}, c2 ? s.hRowC : {}]} wrap={false}>
+              <T style={[s.hL, c2 ? s.hTextC : {}]}>{h.label}</T>
+              <T style={[s.hV, c2 ? s.hTextC : {}]}>{h.text}</T>
             </View>
           ))
         ) : (
@@ -208,8 +238,8 @@ function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
           <View style={s.fam}>
             {m.familyHistory.map((f, i) => (
               <View key={i} style={[s.fRow, d2 ? s.fRowD : {}, t2 ? s.fRowT : {}, i % 2 === 0 ? { backgroundColor: C.zebra } : {}]} wrap={false}>
-                <T style={[s.fL, t2 ? s.fTextT : {}]}>{f.relation}</T>
-                <T style={[s.fV, t2 ? s.fTextT : {}]}>{f.text}</T>
+                <T style={[s.fL, t2 ? s.fTextT : {}, c2 ? s.fTextC : {}]}>{f.relation}</T>
+                <T style={[s.fV, t2 ? s.fTextT : {}, c2 ? s.fTextC : {}]}>{f.text}</T>
               </View>
             ))}
           </View>
@@ -217,16 +247,45 @@ function ProfileDoc({ m, images }: { m: ProfileModel; images: ProfileImages }) {
           <Text style={s.empty}>暂无家族病史摘要。</Text>
         )}
         {m.riskAssessment.map((r, i) => (
-          <T key={i} style={[s.risk, d2 ? s.riskD : {}]}>{`原报告评估：${r}`}</T>
+          <T key={i} style={[s.risk, d2 ? s.riskD : {}, c2 ? s.riskC : {}]}>{`原报告评估：${r}`}</T>
         ))}
-        <T style={[s.src, d2 ? s.srcD : {}]}>{m.sources}</T>
+        <T style={[s.src, d2 ? s.srcD : {}, c2 ? s.srcC : {}]}>{m.sources}</T>
         <Footer m={m} />
       </Page>
+      )}
     </Document>
   );
 }
 
+const pageCount = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
+
+/**
+ * Each sheet must stay one page: an overflowing page 1 would push a few lines onto a page of their own (the health
+ * sheet always starts a new page) and leave it nearly blank. The character-count guess in the model misses line
+ * wraps, so each page is measured instead: the loosest layout that fits wins, the tightest one if none does.
+ */
+async function fitDensity(m: ProfileModel, images: ProfileImages): Promise<Dense> {
+  const fits = async (dense: Dense, only: 1 | 2) => pageCount(Buffer.from(await renderToBuffer(<ProfileDoc m={m} images={images} dense={dense} only={only} />))) <= 1;
+  const base: Dense = { page1: 0, page2: 0 };
+  let page1: Dense["page1"] = 2;
+  for (const level of [0, 1] as const) {
+    if (await fits({ ...base, page1: level }, 1)) {
+      page1 = level;
+      break;
+    }
+  }
+  let page2: Dense["page2"] = 3;
+  for (const level of [0, 1, 2] as const) {
+    if (await fits({ ...base, page2: level }, 2)) {
+      page2 = level;
+      break;
+    }
+  }
+  return { page1, page2 };
+}
+
 export async function renderProfilePdf(m: ProfileModel, images: ProfileImages): Promise<Buffer> {
   ensureFonts();
-  return Buffer.from(await renderToBuffer(<ProfileDoc m={m} images={images} />));
+  const dense = await fitDensity(m, images);
+  return Buffer.from(await renderToBuffer(<ProfileDoc m={m} images={images} dense={dense} />));
 }

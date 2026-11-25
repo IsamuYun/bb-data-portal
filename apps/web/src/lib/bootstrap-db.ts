@@ -23,4 +23,6 @@ export async function bootstrapDatabase() {
   await rederiveFairfaxMedical((m) => console.log(`[boot] ${m}`)).catch((e) => console.warn("[boot] fairfax medical re-derive failed", e));
   // Not awaited: PDF parsing / cropping must not delay the server becoming ready.
   void rederiveFairfaxReports((m) => console.log(`[boot] ${m}`)).catch((e) => console.warn("[boot] fairfax report re-derive failed", e));
+  const { rederiveCryobankGts } = await import("./gts/rederive");
+  void rederiveCryobankGts((m) => console.log(`[boot] ${m}`)).catch((e) => console.warn("[boot] cryobank gts re-derive failed", e));
 }

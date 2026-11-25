@@ -183,15 +183,32 @@ end`;
  * Whether the donor can still be bought, per record: `delisted` = the source page is gone (404 on re-collection; the
  * record is kept, see `delistedAt`), `sold_out` = Purchase vials shows no stock, `available` = at least one vial type
  * in stock, `unknown` = not determinable (no vial data captured yet, or the vial panel is hidden behind a form).
- * `vialStock` is written by the capture normalizer (apps/web/src/lib/cryobank/vials.ts); older captures fall back to
- * the single `availableVials` value.
+ * `vialStock` is written by the capture normalizer (apps/web/src/lib/cryobank/vials.ts) and by the catalogue sync;
+ * older captures fall back to the single `availableVials` value. A donor the last sync no longer found in the
+ * catalogue counts as sold out unless its page still shows stock (e.g. a stock panel hidden behind a form).
  */
+/**
+ * A source sync's view of one donor: `listed` = in the source's public catalogue (with its vial stock), `missing` =
+ * no longer in it (a re-collection then decides between sold out and delisted).
+ */
+export type RecordListing = {
+  status: "listed" | "missing";
+  syncId: string;
+  syncedAt: string;
+  distributionType?: string;
+  vialQuantity?: number;
+  /** The source's own "new donor" flag and first release date. */
+  isNew?: boolean;
+  firstReleasedDate?: string | null;
+};
+
 export const AVAILABILITIES = ["available", "sold_out", "delisted", "unknown"] as const;
 export type Availability = (typeof AVAILABILITIES)[number];
 const availabilitySql = sql`case
   when delisted_at is not null then 'delisted'
   when data->>'vialStock' = 'in_stock' then 'available'
   when data->>'vialStock' = 'sold_out' then 'sold_out'
+  when listing->>'status' = 'missing' then 'sold_out'
   when data->>'vialStock' = 'unknown' then 'unknown'
   when coalesce(data->>'availableVials', '') ~ '[1-9]' then 'available'
   when btrim(coalesce(data->>'availableVials', '')) = '0' then 'sold_out'
@@ -224,6 +241,10 @@ export const records = pgTable(
     sourceUrl: text("source_url").notNull(),
     jobId: uuid("job_id").references(() => jobs.id, { onDelete: "set null" }),
     capturedAt: timestamp("captured_at", { withTimezone: true }).notNull().defaultNow(),
+    /** When the record was first stored (a re-collection keeps it). Newer than the platform's last sync = "New". */
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** What the last source sync saw for this donor (see `sync_runs`); null = never synced. */
+    listing: jsonb("listing").$type<RecordListing>(),
     updatedAt: updatedAt(),
   },
   (t) => [
@@ -293,6 +314,45 @@ export const dictionaryEntries = pgTable(
   },
   (t) => [uniqueIndex("dictionary_entries_uq").on(t.lang, t.fieldKey, t.source)],
 );
+
+/**
+ * One run of "同步数据源": the source's public catalogue is compared with the records. New donors get collection jobs,
+ * donors that left the catalogue get a re-collection (sold out vs delisted), listed donors get their vial stock.
+ */
+export const syncRuns = pgTable(
+  "sync_runs",
+  {
+    id: id(),
+    platformId: uuid("platform_id").notNull().references(() => platforms.id, { onDelete: "cascade" }),
+    /** running | done | failed */
+    status: text("status").$type<"running" | "done" | "failed">().notNull().default("running"),
+    options: jsonb("options").$type<SyncOptions>().notNull().default({}),
+    stats: jsonb("stats").$type<SyncStats>(),
+    error: text("error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("sync_runs_platform_started_idx").on(t.platformId, t.startedAt)],
+);
+/** `limit` caps each kind of change (new jobs, re-checks, stock updates) for a trial run; null = no cap. */
+export type SyncOptions = { limit?: number | null; includeBatch?: boolean };
+export type SyncStats = {
+  /** Donors in the catalogue (individual sale) / batch-only donors. */
+  listed: number;
+  batch: number;
+  /** Not in the records yet: found / jobs queued (capped by `limit`). */
+  newFound: number;
+  newQueued: number;
+  /** Records no longer in the catalogue: found / re-collections queued / already marked unavailable. */
+  missingFound: number;
+  missingQueued: number;
+  missingKnown: number;
+  /** Listed records whose vial stock was written. */
+  stockUpdated: number;
+  newIds: string[];
+  missingIds: string[];
+};
 
 export const exports = pgTable("exports", {
   id: id(),

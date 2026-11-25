@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProfileModel, formatBloodType, formatEyesHair, formatHeight, formatWeight, needsManualCarriers, summarizeFamily } from "./model";
+import { buildProfileModel, positiveStatus, formatBloodType, formatEyesHair, formatHeight, formatWeight, needsManualCarriers, summarizeFamily } from "./model";
 import { renderProfileHtml } from "./html";
 
 describe("profile formatting", () => {
@@ -146,6 +146,38 @@ describe("profile for other sources", () => {
       media: [],
     });
     expect(m.carriers.kind === "carrier" && m.carriers.items.map((i) => i.status)).toEqual(["静默携带者", ""]);
+  });
+
+  it("puts a POSITIVE finding first, flags it and explains it", () => {
+    const m = buildProfileModel({
+      externalId: "1",
+      data: {
+        gtsPanel: "GeneAware Expanded Plus Panel (445 genes)",
+        gtsCarriers: [
+          { gene: "BCHE", disease: "Pseudocholinesterase deficiency", result: "CARRIER", variant: "c.293A>G" },
+          { gene: "PAH", disease: "Phenylalanine hydroxylase deficiency", result: "POSITIVE - SEE INTERPRETATION", variant: "c.165T>G, c.1139C>T" },
+        ],
+      },
+      zh: null,
+      media: [],
+    });
+    const c = m.carriers;
+    expect(c.heading).toBe("筛查阳性 · 两项结果（一项需重点关注）");
+    expect(c.kind === "carrier" && c.items.map((i) => [i.gene, i.alert, i.status])).toEqual([
+      ["PAH", true, "阳性 · 同一基因两个变异，本人可能受影响"],
+      ["BCHE", false, ""],
+    ]);
+    expect(c.note).toMatch(/^“阳性”不同于普通携带/);
+    expect(renderProfileHtml(m, new Map())).toContain('class="alert"');
+  });
+
+  it("words a POSITIVE status from the lab's interpretation", () => {
+    expect(positiveStatus("This individual is hemizygous for the c.202G>A (p.V68M) [G6PD Asahi] pathogenic variant", "c.202G>A (p.V68M)")).toBe("阳性 · 半合子（X连锁），本人可能受影响");
+    expect(positiveStatus("This individual is homozygous for the c.844G>T (p.V282L) pathogenic variant", "c.844G>T (p.V282L)")).toBe("阳性 · 纯合变异，本人可能受影响");
+    expect(positiveStatus("This individual is heterozygous for the c.165T>G (p.F55L) pathogenic variant and heterozygous for the pathogenic c.1139C>T variant", "c.165T>G (p.F55L), c.1139C>T")).toBe("阳性 · 同一基因两个变异，本人可能受影响");
+    expect(positiveStatus("Positive for the pathogenic variant c.1360C>T (p.P454S) and the pathogenic variant c.844G>T (p.V282L) in the CYP21A2 gene.", "c.844G>T (p.V282L); c.1360C>T (p.P454S)")).toBe("阳性 · 同一基因两个变异，本人可能受影响");
+    expect(positiveStatus("This individual is homozygous for the c.863A>T (S allele) variant. The S allele is not associated with an increased risk for clinical disease when homozygous.", "c.863A>T")).toBe("阳性 · 纯合变异，报告认为预计不致病");
+    expect(positiveStatus("", "")).toBe("阳性 · 需重点关注（本人可能受影响）");
   });
 });
 

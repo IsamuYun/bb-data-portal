@@ -1,6 +1,6 @@
 /**
- * Parser for the Baylor Genetics "GeneAware Expanded Plus Panel" carrier-screening report that cryobank serves as a
- * donor's GTS PDF. Works on positioned text items (pdf.js `getTextContent`), not on raw bytes, so it is pure and testable.
+ * Parser for the Baylor Genetics "GeneAware" carrier-screening reports that cryobank serves as a donor's GTS PDF
+ * (Expanded Plus Panel, Comprehensive+, Custom Panel: same Results Summary layout, different panel title). Works on positioned text items (pdf.js `getTextContent`), not on raw bytes, so it is pure and testable.
  *
  * Layout of the "Results Summary" table (page 1, may continue on the next page):
  *   Disease / Gene / Risk Details                         Donor 19161        ← column header; right column x = result column
@@ -21,6 +21,8 @@ export type GeneAwareCarrier = {
   zygosity: string;
   inheritance: string;
   reproductiveRisk: string;
+  /** The lab's interpretation printed under the row (English, as printed); empty when there is none. */
+  interpretation: string;
 };
 export type GeneAwareSummary = {
   /** Panel title as printed, e.g. "GeneAware Expanded Plus Panel (445 genes)". */
@@ -32,7 +34,10 @@ export type GeneAwareSummary = {
 
 type Line = { y: number; items: PdfTextItem[]; text: string };
 
-const PANEL = /GeneAware Expanded Plus Panel/i;
+/** Panel title line ("GeneAware Expanded Plus Panel (445 genes)", "GeneAware Comprehensive+ (611) (611 genes)" ...). */
+const PANEL = /^GeneAware\b/i;
+/** Bump when the parse result changes, so stored reports are parsed again on boot (lib/gts/rederive.ts). */
+export const GTS_PARSER_VERSION = 3;
 const SUMMARY = /^Results? Summary$/i;
 const COLUMN_HEADER = /^Disease \/ Gene \/ Risk Details/i;
 const TABLE_END = /^(Comments|Additional Results Summary|Interpretation|Methodology|Recommendations?)$/i;
@@ -60,7 +65,7 @@ export function toLines(items: PdfTextItem[], tolerance = 2): Line[] {
 
 const textOf = (items: PdfTextItem[]) => clean(items.map((i) => i.str).join(" "));
 
-/** Extract the Results Summary of the GeneAware Expanded Plus Panel; null when the report has no such panel/table. */
+/** Extract the Results Summary of a GeneAware panel; null when the report has no such panel/table. */
 export function parseGeneAware(pages: PdfTextItem[][]): GeneAwareSummary | null {
   const pageLines = pages.map((p) => toLines(p));
 
@@ -83,7 +88,7 @@ export function parseGeneAware(pages: PdfTextItem[][]): GeneAwareSummary | null 
   if (!panel || !start) return null;
 
   // Walk the table rows, continuing onto following pages until an end heading.
-  type Row = { disease: string[]; result: string; left: string[]; right: string[]; rowX: number };
+  type Row = { disease: string[]; result: string; left: string[]; right: string[]; interp: string[]; rowX: number };
   const rows: Row[] = [];
   let colX: number | null = null;
   let ended = false;
@@ -117,13 +122,16 @@ export function parseGeneAware(pages: PdfTextItem[][]): GeneAwareSummary | null 
       const cur = rows[rows.length - 1];
       const startsRow = rightText && RESULT.test(rightText) && !ZYGOSITY.test(rightText) && leftText && !/Reproductive Risk|Inheritance Pattern/i.test(leftText);
       if (startsRow) {
-        rows.push({ disease: [leftText], result: rightText, left: [], right: [], rowX: left[0]?.x ?? 0 });
+        rows.push({ disease: [leftText], result: rightText, left: [], right: [], interp: [], rowX: left[0]?.x ?? 0 });
         continue;
       }
       if (!cur) continue;
-      // Indented prose under a row is the lab's interpretation — not part of the structured row.
+      // Indented prose under a row is the lab's interpretation: kept as text, not part of the structured row.
       const indented = left.length > 0 && left[0].x > cur.rowX + 8 && !rightText;
-      if (indented) continue;
+      if (indented) {
+        cur.interp.push(leftText);
+        continue;
+      }
       if (leftText) {
         if (cur.left.length === 0 && !/Reproductive Risk|Inheritance Pattern/i.test(leftText) && !isGeneLine(left)) cur.disease.push(leftText);
         else cur.left.push(leftText);
@@ -132,8 +140,10 @@ export function parseGeneAware(pages: PdfTextItem[][]): GeneAwareSummary | null 
     }
   }
 
+  // CARRIER (one variant) and POSITIVE ("POSITIVE - SEE INTERPRETATION": usually two variants in one gene, so the
+  // donor may be affected) are both findings; POSITIVE is the more serious one and must never be dropped.
   const carriers = rows
-    .filter((r) => /CARRIER/i.test(r.result))
+    .filter((r) => /CARRIER|POSITIVE/i.test(r.result))
     .map((r): GeneAwareCarrier => {
       const geneLine = r.left.find((t) => /Reproductive Risk/i.test(t)) ?? r.left[0] ?? "";
       const inh = r.left.find((t) => /Inheritance Pattern/i.test(t)) ?? "";
@@ -146,8 +156,16 @@ export function parseGeneAware(pages: PdfTextItem[][]): GeneAwareSummary | null 
         zygosity: r.right.filter((t) => ZYGOSITY.test(t)).join("; "),
         inheritance: clean(inh.replace(/^.*Inheritance Pattern:\s*/i, "")),
         reproductiveRisk: clean((geneLine.match(/Reproductive Risk:\s*(.*)$/i)?.[1] ?? "")),
+        interpretation: clean(r.interp.join(" ")),
       };
     });
+  // Only a clear-cut table is extracted; anything else stays null (= needs manual review), never [] (= no carrier):
+  //  - a row that is neither CARRIER nor POSITIVE ("INCONCLUSIVE" ...) is a finding the parser cannot express;
+  //  - an overall result other than NEGATIVE with no carrier rows means the table was not read;
+  //  - a Custom Panel tests 1–3 genes: negative there is not a carrier screening, only its carriers are kept.
+  if (rows.some((r) => !/CARRIER|POSITIVE/i.test(r.result))) return null;
+  if (carriers.length === 0 && !/^NEGATIVE$/i.test(overall)) return null;
+  if (carriers.length === 0 && /Custom Panel/i.test(panel)) return null;
   return { panel, overall, carriers };
 }
 

@@ -46,6 +46,7 @@ h1{font-size:28px;font-weight:400;margin:6px 0 12px;padding-bottom:12px;border-b
 .carrier td{padding:7px 0;vertical-align:top}
 .carrier td.g{width:2.1in;font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12px}
 .carrier .en{color:var(--muted);font-size:10.5px}
+.carrier .alert{color:#a32020;font-size:10.5px}
 .carrier .note{font-size:9.5px;color:var(--ink);margin-top:10px}
 .health{display:grid;grid-template-columns:1.4in 1fr;row-gap:10px;font-size:12px;margin-top:12px;padding:0 10px}
 .health dt{font-size:12px}
@@ -108,7 +109,7 @@ function page2(m: ProfileModel): string {
   const carrier =
     c.kind === "carrier"
       ? `<div class="carrier"><h3>${esc(c.heading)}</h3><table>${c.items
-          .map((it) => `<tr><td class="g">${esc(it.gene)}</td><td>${esc(it.disease)}${it.diseaseEn ? ` <span class="en">（${esc(it.diseaseEn)}）</span>` : ""}${it.status ? ` <span class="en">· ${esc(it.status)}</span>` : ""}</td></tr>`)
+          .map((it) => `<tr><td class="g">${esc(it.gene)}</td><td>${esc(it.disease)}${it.diseaseEn ? ` <span class="en">（${esc(it.diseaseEn)}）</span>` : ""}${it.status ? (it.alert ? `<br><span class="alert">${esc(it.status)}</span>` : ` <span class="en">· ${esc(it.status)}</span>`) : ""}</td></tr>`)
           .join("")}</table><p class="note">${esc(c.note)}</p></div>`
       : `<div class="carrier"><h3>${esc(c.heading)}</h3><p class="note">${esc(c.note)}</p></div>`;
   const health = m.personalHealth.length

@@ -14,11 +14,13 @@
       .row { display: flex; gap: 6px; margin-top: 8px; }
       button { flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid #ccc; background: #fff; font: inherit; cursor: pointer; }
       button.primary { background: #222; color: #fff; border-color: #222; }
+      select { width: 100%; padding: 5px 6px; border-radius: 6px; border: 1px solid #ccc; font: inherit; margin-bottom: 4px; }
       .err { color: #991b1b; white-space: pre-wrap; margin-top: 6px; }
     </style>
   </head>
   <body>
     <h1>BB Collector <span id="phase" class="pill"></span></h1>
+    <select id="env" aria-label="环境" hidden></select>
     <dl>
       <dt>服务器</dt><dd id="server">—</dd>
       <dt>设备</dt><dd id="device">—</dd>

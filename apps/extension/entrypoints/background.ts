@@ -1,7 +1,7 @@
 import { recipeSchema, renderTemplate, splitOnNavigate, type EnqueueItem, type ExecContext, type LogEntry, type MediaRequest, type NextJobResponse } from "@bb/shared";
 import { api, ApiError } from "../lib/api";
 import type { ControlMessage, RunSegmentMessage, SegmentReply } from "../lib/messages";
-import { getSettings, getState, setState } from "../lib/storage";
+import { getSettings, getState, setState, type Conn } from "../lib/storage";
 
 const ALARM = "bb-poll";
 const POLL_EVERY_MS = 5000;
@@ -43,26 +43,31 @@ const extVersion = () => browser.runtime.getManifest().version;
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** One polling session: heartbeat, then run jobs until the queue is empty. */
+/**
+ * One polling session against the active pairing: heartbeat, then run jobs until the queue is empty. The server is
+ * fixed for the whole session; switching pairing ends it after the current job and starts one on the new server.
+ */
 async function tick() {
   if (busy) return;
   const settings = await getSettings();
   if (!settings.token) return setState({ phase: "unpaired" });
   if (settings.paused) return setState({ phase: "paused" });
   busy = true;
+  const activeId = settings.activeId;
+  const conn: Conn = { serverUrl: settings.serverUrl, token: settings.token };
   try {
     let idle = 0;
     while (idle < IDLE_POLLS_BEFORE_SLEEP) {
       const s = await getSettings();
-      if (s.paused || !s.token) break;
+      if (s.paused || !s.token || s.activeId !== activeId) break;
       await setState({ phase: "polling", lastPollAt: Date.now(), lastError: null });
-      const hb = await api.heartbeat({ chromeVersion: chromeVersion(), extVersion: extVersion(), currentJobId: null });
+      const hb = await api.heartbeat(conn, { chromeVersion: chromeVersion(), extVersion: extVersion(), currentJobId: null });
       await setState({ serverStatus: hb.status });
       if (hb.status !== "active") {
         await setState({ phase: "paused" });
         break;
       }
-      const next = await api.nextJob();
+      const next = await api.nextJob(conn);
       if (!next.job || !next.recipe) {
         idle++;
         await setState({ phase: "idle" });
@@ -70,7 +75,7 @@ async function tick() {
         continue;
       }
       idle = 0;
-      await runJob(next.job, next.recipe);
+      await runJob(conn, next.job, next.recipe);
       const [lo, hi] = next.recipe.settings.delayMs;
       await sleep(rand(lo, hi));
     }
@@ -80,9 +85,11 @@ async function tick() {
   } finally {
     busy = false;
   }
+  // Switched pairing while this session ran: start polling the new server now instead of at the next alarm.
+  if ((await getSettings()).activeId !== activeId) void tick();
 }
 
-async function runJob(job: NonNullable<NextJobResponse["job"]>, recipeRaw: NonNullable<NextJobResponse["recipe"]>) {
+async function runJob(conn: Conn, job: NonNullable<NextJobResponse["job"]>, recipeRaw: NonNullable<NextJobResponse["recipe"]>) {
   const t0 = Date.now();
   const recipe = recipeSchema.parse(recipeRaw);
   const ctx: ExecContext = { job: { url: job.url, externalId: job.externalId, seed: job.seed }, data: {} };
@@ -141,7 +148,7 @@ async function runJob(job: NonNullable<NextJobResponse["job"]>, recipeRaw: NonNu
     status = "failed";
   }
 
-  const res = await api.result(job.id, {
+  const res = await api.result(conn, job.id, {
     runId: job.runId,
     status,
     data: status === "done" ? ctx.data : undefined,
@@ -167,9 +174,9 @@ async function runJob(job: NonNullable<NextJobResponse["job"]>, recipeRaw: NonNu
         form.append("position", String(m.position));
         form.append("originalUrl", m.url);
         form.append("file", blob, `${m.field}-${m.position}`);
-        await api.media(job.id, form);
+        await api.media(conn, job.id, form);
       } catch (e) {
-        await api.log(job.id, job.runId, [{ t: Date.now() - t0, level: "warn", msg: `媒体上传失败 ${m.url}: ${e instanceof Error ? e.message : e}` }]).catch(() => {});
+        await api.log(conn, job.id, job.runId, [{ t: Date.now() - t0, level: "warn", msg: `媒体上传失败 ${m.url}: ${e instanceof Error ? e.message : e}` }]).catch(() => {});
       }
     }
   }

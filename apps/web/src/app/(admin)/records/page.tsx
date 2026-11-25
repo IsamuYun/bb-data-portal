@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, count, db, desc, eq, ilike, media, or, platforms, records, sql, type SQL } from "@bb/db";
+import { and, count, db, desc, eq, ilike, media, or, platforms, records, sql, syncRuns, type SQL } from "@bb/db";
 import { PageShell } from "@/components/layout/page-shell";
 import { NativeSelect } from "@/components/common/native-select";
 import { Pagination, parsePage } from "@/components/common/pagination";
@@ -31,6 +31,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
   const facets = parseFacets((k) => first(sp[k]).trim());
   const q = first(sp.q).trim();
   const review = first(sp.review) === "carriers" ? "carriers" : "";
+  const fresh = first(sp.fresh) === "1" ? "1" : "";
   const page = parsePage(sp.page);
   const platform = ps.find((p) => p.id === platformId);
   const columns = all ? ALL_COLUMNS : (platform?.fieldSchema ?? []).filter((f) => f.type !== "url" && f.type !== "text" && f.type !== "json").slice(0, MAX_COLS);
@@ -48,6 +49,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
     where.push(
       sql`coalesce(jsonb_typeof(${records.data}->'gtsCarriers'), 'null') <> 'array' and ${records.manual}->'carriers' is null and (coalesce(${records.data}->>'gtsPanel', '') <> '' or (case when jsonb_typeof(${records.data}->'geneticTests') = 'array' then jsonb_array_length(${records.data}->'geneticTests') > 0 else false end))`,
     );
+  if (fresh) where.push(sql`${isNewSql}`);
   const cond = where.length ? and(...where) : undefined;
 
   const [rows, [{ total }]] = await Promise.all([
@@ -61,6 +63,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
         carrierStatus: records.carrierStatus,
         availability: records.availability,
         looks: records.looks,
+        isNew: sql<boolean>`${isNewSql}`,
         data: records.data,
         race: sql<string | null>`${raceText(ps)}`,
         capturedAt: records.capturedAt,
@@ -82,6 +85,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
     externalId: r.externalId,
     version: r.version,
     thumbId: r.thumbId,
+    isNew: Boolean(r.isNew),
     source: all ? (platformName.get(r.platformId) ?? "") : undefined,
     cells: [
       ...columns.map((c) => (c.key === "race" ? cellText(parseRace(r.race)) : cellText(r.data[c.key]))),
@@ -108,6 +112,10 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
           <option value="">全部记录</option>
           <option value="carriers">基因筛查待人工整理</option>
         </NativeSelect>
+        <NativeSelect name="fresh" defaultValue={fresh} aria-label="新增">
+          <option value="">新增：不限</option>
+          <option value="1">仅 New（上次同步后新增）</option>
+        </NativeSelect>
         <Input name="q" defaultValue={q} placeholder="搜索编号、来源 ID 或任意字段" className="w-64" />
         <div className="flex items-center gap-1">
           <Input name="hmin" type="number" min={100} max={250} defaultValue={facets.heightMin ?? ""} placeholder="身高≥cm" aria-label="最低身高（cm）" className="w-24" />
@@ -124,17 +132,23 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
         <Button type="submit" variant="secondary">
           筛选
         </Button>
-        {q || review || hasFacets(facets) ? (
+        {q || review || fresh || hasFacets(facets) ? (
           <Button variant="ghost" render={<Link href={all ? "/records" : `/records?platformId=${platformId}`} />}>
             清除
           </Button>
         ) : null}
       </form>
       <RecordsTable rows={tableRows} columns={[...columns.map((c) => c.label), "基因筛查", "可用状态", "颜值"]} showSource={all} />
-      <Pagination page={page} total={total} params={{ platformId: all ? "" : platformId, q, review, ...facetParams(facets) }} pageSize={PAGE_SIZE} />
+      <Pagination page={page} total={total} params={{ platformId: all ? "" : platformId, q, review, fresh, ...facetParams(facets) }} pageSize={PAGE_SIZE} />
     </PageShell>
   );
 }
+
+/**
+ * "New": first stored after the start of its source's latest finished sync, i.e. found by that sync (or collected
+ * by hand since). Sources never synced have no New records. Qualified by hand (see the media subqueries).
+ */
+const isNewSql = sql`coalesce(${records}.first_seen_at > (select max(s.started_at) from ${syncRuns} s where s.platform_id = ${records}.platform_id and s.status = 'done'), false)`;
 
 /** Race text is either a plain string (Cryobank `ethnicOrigin`) or a JSON list (FairFax `ancestry`). */
 function parseRace(v: string | null): unknown {

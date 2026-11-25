@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, count, datasets, db, desc, eq, ilike, jobs, or, platforms, type SQL } from "@bb/db";
+import { and, count, datasets, db, desc, eq, ilike, jobs, or, platforms, syncRuns, type SQL } from "@bb/db";
 import { PageShell } from "@/components/layout/page-shell";
 import { ConfirmForm } from "@/components/common/confirm-form";
 import { NativeSelect } from "@/components/common/native-select";
@@ -7,6 +7,8 @@ import { PAGE_SIZE, Pagination, parsePage } from "@/components/common/pagination
 import { JOB_STATUSES, JobStatusBadge, jobStatusLabel } from "@/components/common/status-badge";
 import { JobsTable } from "./jobs-table";
 import { CollectByIdForm } from "./collect-by-id-form";
+import { SyncCard, type LastSync } from "./sync-card";
+import { syncJobsOpen } from "@/lib/cryobank/sync";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cancelJobsAction, retryJobsAction } from "@/lib/actions/jobs";
@@ -58,6 +60,8 @@ export default async function JobsPage({ searchParams }: { searchParams: SP }) {
     d.select({ id: platforms.id, name: platforms.name, slug: platforms.slug }).from(platforms).orderBy(platforms.name),
     d.select({ id: datasets.id, name: datasets.name }).from(datasets).orderBy(desc(datasets.createdAt)),
   ]);
+  const cryobank = ps.find((p) => p.slug === "cryobank");
+  const last = cryobank ? await lastSync(cryobank.id) : null;
   const sc = Object.fromEntries(statusCounts.map((s) => [s.status, s.n])) as Record<string, number>;
   const retryable = (sc.failed ?? 0) + (sc.cancelled ?? 0) + (sc.auth_required ?? 0) + (sc.skipped ?? 0);
   const scope = { platformId: f.platformId, datasetId: f.datasetId };
@@ -90,6 +94,8 @@ export default async function JobsPage({ searchParams }: { searchParams: SP }) {
         </>
       }
     >
+      {cryobank ? <SyncCard last={last} /> : null}
+
       <CollectByIdForm
         platforms={ps.map((p) => ({ id: p.id, name: p.name }))}
         defaultPlatformId={ps.some((p) => p.id === f.platformId) ? f.platformId : (ps.find((p) => p.slug === "cryobank") ?? ps[0])?.id ?? ""}
@@ -149,4 +155,18 @@ export default async function JobsPage({ searchParams }: { searchParams: SP }) {
       <Pagination page={page} total={total} params={{ ...scope, status: f.status, q: f.q }} />
     </PageShell>
   );
+}
+
+async function lastSync(platformId: string): Promise<LastSync | null> {
+  const [r] = await db().select().from(syncRuns).where(eq(syncRuns.platformId, platformId)).orderBy(desc(syncRuns.startedAt)).limit(1);
+  if (!r) return null;
+  const s = r.stats;
+  return {
+    status: r.status,
+    startedAt: fmtDate(r.startedAt),
+    limit: r.options.limit ?? null,
+    summary: s ? `目录 ${s.listed} 人，新增 ${s.newFound}（已排 ${s.newQueued}），不在目录 ${s.missingFound}（已排复查 ${s.missingQueued}），更新库存 ${s.stockUpdated}` : null,
+    error: r.error,
+    open: r.status === "done" ? await syncJobsOpen(r.id) : 0,
+  };
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -19,6 +20,8 @@ export type RecordRow = {
   /** Data source name, set only when listing every source. */
   source?: string;
   thumbId: string | null;
+  /** Found by the source's latest sync. */
+  isNew: boolean;
   cells: string[];
   mediaCount: number;
   capturedAt: string;
@@ -110,6 +113,7 @@ export function RecordsTable({ rows, columns, showSource = false }: { rows: Reco
                     {showSource ? <TableCell className="text-xs whitespace-nowrap">{r.source}</TableCell> : null}
                     <TableCell>
                       <span className="font-mono text-xs">{r.externalId}</span>
+                      {r.isNew ? <Badge className="ml-1 h-4 px-1.5 text-[10px]">New</Badge> : null}
                       {r.version > 1 ? <span className="ml-1 text-xs text-muted-foreground">v{r.version}</span> : null}
                     </TableCell>
                     {r.cells.map((v, i) => (
