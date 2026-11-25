@@ -278,6 +278,8 @@ crontab -e
 
 ### 9.3 升级
 
+只更新功能、不动数据时，推荐用 `deploy/update.sh`（或本机 `scripts/push-update.sh`），步骤见 [update-code-only.md](update-code-only.md)。下面是等价的手动步骤：
+
 ```bash
 cd /opt/bb-data-portal
 deploy/backup-cron.sh                 # 升级前先备份
