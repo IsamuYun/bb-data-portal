@@ -5,6 +5,7 @@
 #   deploy/update.sh                 update to origin/main (asks before applying)
 #   deploy/update.sh -y              no prompt (used by scripts/push-update.sh)
 #   deploy/update.sh -r <ref>        update to a branch / tag / commit instead (e.g. -r v1.2 or -r 2311129)
+#   deploy/update.sh --rebuild       rebuild + restart even when the code is already current (first run after a manual git pull)
 #   deploy/update.sh --rollback      go back to the commit that was live before the last update (code only)
 #   deploy/update.sh --status        show the live commit and the update history
 #
@@ -14,14 +15,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-REF="origin/main"; YES=0; MODE=update
+REF="origin/main"; YES=0; MODE=update; REBUILD=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) YES=1 ;;
     -r|--ref) REF="${2:?-r needs a ref}"; shift ;;
+    --rebuild) REBUILD=1 ;;
     --rollback) MODE=rollback ;;
     --status) MODE=status ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -69,12 +71,13 @@ else
   say "fetching"
   git fetch --prune --tags origin
   TARGET="$(git rev-parse "$REF^{commit}")" || die "unknown ref: $REF"
-  if [ "$TARGET" = "$OLD" ]; then echo "already up to date at $(git log --oneline -1)"; exit 0; fi
+  if [ "$TARGET" = "$OLD" ] && [ "$REBUILD" != 1 ]; then echo "already up to date at $(git log --oneline -1) (use --rebuild to rebuild anyway)"; exit 0; fi
   git merge-base --is-ancestor "$OLD" "$TARGET" || echo "⚠ $REF is not a descendant of the live commit (going sideways / backwards)"
 fi
 
 # ---- what changes ----------------------------------------------------------------------------------------------------
 say "changes $(short "$OLD") → $(short "$TARGET")"
+[ "$TARGET" = "$OLD" ] && echo "(code unchanged; rebuilding the image from the current checkout)"
 git log --oneline --no-decorate "$OLD..$TARGET" | head -30
 MIGRATIONS="$(git diff --name-only --diff-filter=A "$OLD" "$TARGET" -- 'packages/db/drizzle/*.sql' || true)"
 EXT_CHANGED="$(git diff --quiet "$OLD" "$TARGET" -- apps/extension || echo yes)"

@@ -26,8 +26,10 @@
 ssh deploy@你的服务器
 cd /opt/bb-data-portal
 git pull                     # 第一次需要手动拉一次，把 deploy/update.sh 拉下来
-deploy/update.sh --status    # 能显示当前提交即可
+deploy/update.sh --rebuild   # 代码已是最新，用 --rebuild 完成这一次的构建与重启
 ```
+
+之后每次发布直接用下面第二节的步骤，不要再手动 `git pull`（脚本会自己拉取，并对比更新前后的变化）。
 
 **本机**（可选，用于一条命令完成发布）：在项目根目录新建 `.deploy.local`（已加入 `.gitignore`）：
 
@@ -91,6 +93,7 @@ apply this update? [y/N]
 | 命令 | 作用 |
 |---|---|
 | `deploy/update.sh -r <分支/标签/提交>` | 更新到指定版本，而不是 origin/main |
+| `deploy/update.sh --rebuild` | 代码没变也重新构建并重启（手动 `git pull` 过之后用） |
 | `deploy/update.sh --status` | 当前线上提交 + 最近的更新历史（`.deploy/history.log`） |
 | `deploy/update.sh --rollback` | 代码回到上一次成功更新前的版本（见第四节） |
 | `SKIP_BACKUP=1 deploy/update.sh` | 跳过更新前的数据库导出（不建议） |

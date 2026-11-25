@@ -20,15 +20,17 @@
 
 ## 升级
 
+这是第一次使用 `deploy/update.sh`，服务器上还没有这个脚本，所以本次这样做：
+
 ```bash
-# 本机
-scripts/push-update.sh
-# 或服务器上：cd /opt/bb-data-portal && git pull && deploy/update.sh
+ssh deploy@你的服务器
+cd /opt/bb-data-portal
+git log --oneline -1          # 记下当前提交，回滚用：deploy/update.sh --rollback 这次无历史可用
+git pull                      # 拉到 35c9605 或更新
+deploy/update.sh --rebuild    # 导出数据库 → 构建 → 重启 → 健康检查
 ```
 
-> 服务器第一次使用 `deploy/update.sh` 前要先 `git pull` 一次，把脚本拉下来。
-
-确认提示里应列出 `0008_cryobank_sync.sql`、`0009_availability_missing.sql`，并提示插件有变化。
+以后的发布直接 `scripts/push-update.sh`（本机）或 `deploy/update.sh`（服务器）。
 
 ## 验证
 
@@ -47,4 +49,4 @@ docker compose logs --tail 100 web | grep -iE "boot|gts|rederive|rror"
 
 ## 回滚
 
-`deploy/update.sh --rollback`。两项迁移只新增表 / 列，旧代码可以直接运行；旧代码不认识的 `listing` 缺失规则仍会体现在生成列上（缺失的记录显示为售罄），不影响使用。插件新版本与旧服务器兼容，无需回退。
+本次的回滚：`deploy/update.sh -r <升级前记下的提交>`（本次是首次使用脚本，历史里没有可回退的记录，所以 `--rollback` 不适用）。两项迁移只新增表 / 列，旧代码可以直接运行；旧代码不认识的 `listing` 缺失规则仍会体现在生成列上（缺失的记录显示为售罄），不影响使用。插件新版本与旧服务器兼容，无需回退。
