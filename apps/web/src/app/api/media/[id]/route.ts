@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await getSessionUser())) return NextResponse.json({ error: "未登录" }, { status: 401 });
   const { id } = await params;
-  const [m] = await db().select().from(media).where(eq(media.id, id)).limit(1);
+  const [m] = await db().select({ path: media.path, mime: media.mime, size: media.size }).from(media).where(eq(media.id, id)).limit(1);
   if (!m) return NextResponse.json({ error: "不存在" }, { status: 404 });
   const abs = path.join(env.MEDIA_DIR, m.path);
   if (!fs.existsSync(abs)) return NextResponse.json({ error: "文件缺失" }, { status: 404 });

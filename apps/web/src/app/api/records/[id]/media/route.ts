@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, db, eq, media, ne, platforms, records, sql } from "@bb/db";
 import { getSessionUser } from "@/lib/session";
+import { indexMediaText } from "@/lib/media/text";
 import { applyReport, DOC_FIELDS, isPdf, MAX_MEDIA_BYTES, removeMediaFile, sha256, writeMediaFile } from "@/lib/media/store";
 
 export const runtime = "nodejs";
@@ -32,7 +33,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!rec) return fail("记录不存在", 404);
 
   const replaceId = String(form.get("replaceId") ?? "");
-  const [old] = replaceId ? await d.select().from(media).where(and(eq(media.id, replaceId), eq(media.recordId, id))).limit(1) : [];
+  const [old] = replaceId ? await d.select({ id: media.id, fieldKey: media.fieldKey, position: media.position, path: media.path }).from(media).where(and(eq(media.id, replaceId), eq(media.recordId, id))).limit(1) : [];
   if (replaceId && !old) return fail("要替换的文件不存在", 404);
   const field = old?.fieldKey ?? String(form.get("field") ?? "");
   const photoFields = new Set(rec.schema.filter((f) => f.type === "url").map((f) => f.key));
@@ -64,7 +65,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // createdAt = now so "latest report" lookups (re-parse) pick the replacement.
     await d
       .update(media)
-      .set({ path: rel, sha256: sha, mime, size: buf.length, kind, originalUrl: null, width: null, height: null, createdAt: new Date() })
+      .set({ path: rel, sha256: sha, mime, size: buf.length, kind, originalUrl: null, width: null, height: null, text: null, createdAt: new Date() })
       .where(eq(media.id, old.id));
     if (old.path !== rel) await removeMediaFile(old.path);
     mediaId = old.id;
@@ -77,7 +78,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const [m] = await d.insert(media).values({ recordId: id, kind, path: rel, sha256: sha, mime, size: buf.length, fieldKey: field, position: next }).returning({ id: media.id });
     mediaId = m.id;
   }
-  if (isDoc) await applyReport({ slug: rec.slug, recordId: id, jobId: null, field, buf, mime });
+  if (isDoc) {
+    await applyReport({ slug: rec.slug, recordId: id, jobId: null, field, buf, mime });
+    await indexMediaText(mediaId, mime, field, buf);
+  }
   await d.update(records).set({ updatedAt: new Date() }).where(eq(records.id, id));
   return NextResponse.json({ ok: true, mediaId, parsed: isDoc && rec.slug === "cryobank" });
 }

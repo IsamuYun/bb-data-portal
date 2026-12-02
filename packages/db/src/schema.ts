@@ -272,9 +272,19 @@ export const media = pgTable(
     originalUrl: text("original_url"),
     fieldKey: text("field_key"),
     position: integer("position").notNull().default(0),
+    /**
+     * Plain text of a report PDF (whitespace collapsed) for full-text search of the reports (lib/media/text.ts):
+     * null = not extracted yet, "" = no text layer (scanned) or unreadable.
+     */
+    text: text("text"),
     createdAt: createdAt(),
   },
-  (t) => [index("media_sha_idx").on(t.sha256), index("media_record_idx").on(t.recordId)],
+  (t) => [
+    index("media_sha_idx").on(t.sha256),
+    index("media_record_idx").on(t.recordId),
+    // Substring search over report text (records list "PDF 报告全文"): trigram index serves ILIKE '%…%'.
+    index("media_text_trgm_idx").using("gin", t.text.op("gin_trgm_ops")),
+  ],
 );
 
 /** Cached machine translation of a record's data (keyed by record + language; sourceHash detects re-captures). */

@@ -25,4 +25,7 @@ export async function bootstrapDatabase() {
   void rederiveFairfaxReports((m) => console.log(`[boot] ${m}`)).catch((e) => console.warn("[boot] fairfax report re-derive failed", e));
   const { rederiveCryobankGts } = await import("./gts/rederive");
   void rederiveCryobankGts((m) => console.log(`[boot] ${m}`)).catch((e) => console.warn("[boot] cryobank gts re-derive failed", e));
+  // Full text of report PDFs for the records search; the first run after the upgrade reads every stored report.
+  const { backfillMediaText } = await import("./media/text");
+  void backfillMediaText((m) => console.log(`[boot] ${m}`)).catch((e) => console.warn("[boot] media text backfill failed", e));
 }

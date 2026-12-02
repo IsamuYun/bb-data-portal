@@ -31,7 +31,7 @@ export default async function RecordDetailPage({ params }: { params: Promise<{ i
     .limit(1);
   if (!r) notFound();
   const [ms, tr, [job]] = await Promise.all([
-    d.select().from(media).where(eq(media.recordId, id)).orderBy(asc(media.position)),
+    d.select({ id: media.id, fieldKey: media.fieldKey, kind: media.kind, mime: media.mime, sha256: media.sha256 }).from(media).where(eq(media.recordId, id)).orderBy(asc(media.position)),
     loadTranslations([id]),
     // Latest capture job of this donor: drives the "更新数据" button state.
     d

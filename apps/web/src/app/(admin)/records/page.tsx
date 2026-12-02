@@ -6,6 +6,7 @@ import { Pagination, parsePage } from "@/components/common/pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cellText, first, fmtDate } from "@/lib/format";
+import { docFieldLabel, docHitsSql, docTerm, docWhere } from "@/lib/records/doc-search";
 import { AVAIL, AVAIL_LABEL, CARRIER, CARRIER_LABEL, COMPLEXION, EDUCATION, EYE, LOOKS, RACE, facetParams, facetWhere, hasFacets, parseFacets, raceText } from "@/lib/records/facets";
 import { RecordsTable } from "./records-table";
 
@@ -30,6 +31,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
   const all = platformId === ALL;
   const facets = parseFacets((k) => first(sp[k]).trim());
   const q = first(sp.q).trim();
+  const doc = docTerm(first(sp.doc));
   const review = first(sp.review) === "carriers" ? "carriers" : "";
   const fresh = first(sp.fresh) === "1" ? "1" : "";
   const page = parsePage(sp.page);
@@ -50,6 +52,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
       sql`coalesce(jsonb_typeof(${records.data}->'gtsCarriers'), 'null') <> 'array' and ${records.manual}->'carriers' is null and (coalesce(${records.data}->>'gtsPanel', '') <> '' or (case when jsonb_typeof(${records.data}->'geneticTests') = 'array' then jsonb_array_length(${records.data}->'geneticTests') > 0 else false end))`,
     );
   if (fresh) where.push(sql`${isNewSql}`);
+  if (doc) where.push(docWhere(doc));
   const cond = where.length ? and(...where) : undefined;
 
   const [rows, [{ total }]] = await Promise.all([
@@ -65,6 +68,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
         looks: records.looks,
         isNew: sql<boolean>`${isNewSql}`,
         data: records.data,
+        docHits: doc ? docHitsSql(doc) : sql<null>`null`,
         race: sql<string | null>`${raceText(ps)}`,
         capturedAt: records.capturedAt,
         // Drizzle drops table qualifiers inside sql`` for single-table selects, so qualify by hand.
@@ -95,6 +99,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
     ],
     mediaCount: Number(r.mediaCount),
     capturedAt: fmtDate(r.capturedAt),
+    docHits: r.docHits?.map((h) => ({ mediaId: h.mediaId, label: docFieldLabel(h.field), snippet: h.snippet })),
   }));
 
   return (
@@ -117,6 +122,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
           <option value="1">仅 New（上次同步后新增）</option>
         </NativeSelect>
         <Input name="q" defaultValue={q} placeholder="搜索编号、来源 ID 或任意字段" className="w-64" />
+        <Input name="doc" defaultValue={doc} placeholder="搜索 PDF 报告全文，如 Beacon 787" aria-label="PDF 报告全文" className="w-64" />
         <div className="flex items-center gap-1">
           <Input name="hmin" type="number" min={100} max={250} defaultValue={facets.heightMin ?? ""} placeholder="身高≥cm" aria-label="最低身高（cm）" className="w-24" />
           <span className="text-muted-foreground">–</span>
@@ -132,14 +138,14 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
         <Button type="submit" variant="secondary">
           筛选
         </Button>
-        {q || review || fresh || hasFacets(facets) ? (
+        {q || doc || review || fresh || hasFacets(facets) ? (
           <Button variant="ghost" render={<Link href={all ? "/records" : `/records?platformId=${platformId}`} />}>
             清除
           </Button>
         ) : null}
       </form>
-      <RecordsTable rows={tableRows} columns={[...columns.map((c) => c.label), "基因筛查", "可用状态", "颜值"]} showSource={all} />
-      <Pagination page={page} total={total} params={{ platformId: all ? "" : platformId, q, review, fresh, ...facetParams(facets) }} pageSize={PAGE_SIZE} />
+      <RecordsTable rows={tableRows} columns={[...columns.map((c) => c.label), "基因筛查", "可用状态", "颜值"]} showSource={all} docTerm={doc} />
+      <Pagination page={page} total={total} params={{ platformId: all ? "" : platformId, q, doc, review, fresh, ...facetParams(facets) }} pageSize={PAGE_SIZE} />
     </PageShell>
   );
 }

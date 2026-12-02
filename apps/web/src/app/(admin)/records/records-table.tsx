@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,10 +25,12 @@ export type RecordRow = {
   cells: string[];
   mediaCount: number;
   capturedAt: string;
+  /** Reports whose text matched the PDF full-text search, with the text around the match. */
+  docHits?: { mediaId: string; label: string; snippet: string }[];
 };
 
 /** Record list with a photo thumbnail per row, row selection and bulk delete. */
-export function RecordsTable({ rows, columns, showSource = false }: { rows: RecordRow[]; columns: string[]; showSource?: boolean }) {
+export function RecordsTable({ rows, columns, showSource = false, docTerm = "" }: { rows: RecordRow[]; columns: string[]; showSource?: boolean; docTerm?: string }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState(false);
   const [pending, start] = useTransition();
@@ -93,37 +95,56 @@ export function RecordsTable({ rows, columns, showSource = false }: { rows: Reco
                 </TableRow>
               ) : (
                 rows.map((r) => (
-                  <TableRow key={r.id} data-state={selected.has(r.id) ? "selected" : undefined}>
-                    <TableCell>
-                      <input type="checkbox" aria-label={`选择 ${r.externalId}`} checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
-                    </TableCell>
-                    <TableCell className="py-1">
-                      <Link href={`/records/${r.id}`} className="block size-10 overflow-hidden rounded-md border bg-muted">
-                        {r.thumbId ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={`/api/media/${r.thumbId}`} alt="" loading="lazy" className="size-full object-cover" />
-                        ) : null}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <Link href={`/records/${r.id}`} className="font-mono text-xs font-medium tabular-nums hover:underline">
-                        #{r.seq}
-                      </Link>
-                    </TableCell>
-                    {showSource ? <TableCell className="text-xs whitespace-nowrap">{r.source}</TableCell> : null}
-                    <TableCell>
-                      <span className="font-mono text-xs">{r.externalId}</span>
-                      {r.isNew ? <Badge className="ml-1 h-4 px-1.5 text-[10px]">New</Badge> : null}
-                      {r.version > 1 ? <span className="ml-1 text-xs text-muted-foreground">v{r.version}</span> : null}
-                    </TableCell>
-                    {r.cells.map((v, i) => (
-                      <TableCell key={columns[i]} className="max-w-48 truncate">
-                        {v}
+                  <Fragment key={r.id}>
+                    <TableRow data-state={selected.has(r.id) ? "selected" : undefined} className={r.docHits?.length ? "border-b-0" : undefined}>
+                      <TableCell>
+                        <input type="checkbox" aria-label={`选择 ${r.externalId}`} checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
                       </TableCell>
-                    ))}
-                    <TableCell className="text-right tabular-nums">{r.mediaCount}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{r.capturedAt}</TableCell>
-                  </TableRow>
+                      <TableCell className="py-1">
+                        <Link href={`/records/${r.id}`} className="block size-10 overflow-hidden rounded-md border bg-muted">
+                          {r.thumbId ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={`/api/media/${r.thumbId}`} alt="" loading="lazy" className="size-full object-cover" />
+                          ) : null}
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <Link href={`/records/${r.id}`} className="font-mono text-xs font-medium tabular-nums hover:underline">
+                          #{r.seq}
+                        </Link>
+                      </TableCell>
+                      {showSource ? <TableCell className="text-xs whitespace-nowrap">{r.source}</TableCell> : null}
+                      <TableCell>
+                        <span className="font-mono text-xs">{r.externalId}</span>
+                        {r.isNew ? <Badge className="ml-1 h-4 px-1.5 text-[10px]">New</Badge> : null}
+                        {r.version > 1 ? <span className="ml-1 text-xs text-muted-foreground">v{r.version}</span> : null}
+                      </TableCell>
+                      {r.cells.map((v, i) => (
+                        <TableCell key={columns[i]} className="max-w-48 truncate">
+                          {v}
+                        </TableCell>
+                      ))}
+                      <TableCell className="text-right tabular-nums">{r.mediaCount}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{r.capturedAt}</TableCell>
+                    </TableRow>
+                    {r.docHits?.length ? (
+                      <TableRow data-state={selected.has(r.id) ? "selected" : undefined}>
+                        <TableCell />
+                        <TableCell colSpan={columns.length + 5 + (showSource ? 1 : 0)} className="pt-0 whitespace-normal">
+                          <ul className="space-y-1 text-xs text-muted-foreground">
+                            {r.docHits.map((h) => (
+                              <li key={h.mediaId}>
+                                <a href={`/api/media/${h.mediaId}`} target="_blank" rel="noreferrer" className="mr-1 font-medium text-foreground hover:underline">
+                                  {h.label}
+                                </a>
+                                …<Highlight text={h.snippet} term={docTerm} />…
+                              </li>
+                            ))}
+                          </ul>
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </Fragment>
                 ))
               )}
             </TableBody>
@@ -148,4 +169,11 @@ export function RecordsTable({ rows, columns, showSource = false }: { rows: Reco
       </Dialog>
     </>
   );
+}
+
+/** The snippet with every case-insensitive occurrence of the term marked. */
+function Highlight({ text, term }: { text: string; term: string }) {
+  if (!term) return text;
+  const parts = text.split(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
+  return parts.map((p, i) => (i % 2 ? <mark key={i} className="rounded-sm bg-yellow-200 px-0.5 text-foreground dark:bg-yellow-500/40">{p}</mark> : p));
 }

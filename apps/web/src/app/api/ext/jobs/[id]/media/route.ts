@@ -1,6 +1,7 @@
 import { and, db, eq, jobs, media, platforms, records } from "@bb/db";
 import { mediaUploadFields, type MediaUploadResponse } from "@bb/shared";
 import { authDevice, fail, isResponse, json } from "@/lib/ext/auth";
+import { indexMediaText } from "@/lib/media/text";
 import { applyReport, MAX_MEDIA_BYTES, sha256, writeMediaFile } from "@/lib/media/store";
 
 export const runtime = "nodejs";
@@ -51,5 +52,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     .values({ recordId: row.recordId, kind: meta.data.kind, path: rel, sha256: sha, mime, size: buf.length, originalUrl: meta.data.originalUrl, fieldKey: meta.data.field, position: meta.data.position })
     .returning({ id: media.id });
   await parseReports();
+  await indexMediaText(m.id, mime, meta.data.field, buf);
   return json({ ok: true, mediaId: m.id, deduped: false } satisfies MediaUploadResponse);
 }
