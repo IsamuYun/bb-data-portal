@@ -65,17 +65,27 @@ const complexionBucket = caseOf(
   null,
 );
 
-/** Race buckets match when the donor's race text mentions them, so a mixed donor matches each of their parts. */
-export const RACE: (FacetOption & { re: string })[] = [
+/**
+ * Race buckets match when the donor's race text mentions them, so a mixed donor matches each of their parts.
+ * "jewish" is ancestry rather than race (a Jewish donor is usually also "white"), so it has its own rule: `jewishSql`.
+ */
+export const RACE: (FacetOption & { re: string | null })[] = [
   { value: "white", label: "白人", re: "caucasian|\\mwhite\\M" },
   { value: "asian", label: "亚裔（含南亚）", re: "\\masian\\M|east indian" },
   { value: "latino", label: "拉丁裔", re: "hispanic|latin" },
   { value: "black", label: "黑人", re: "\\mblack\\M|african" },
   { value: "mideast", label: "中东", re: "middle eastern|arab" },
+  { value: "jewish", label: "犹太裔", re: null },
   { value: "native", label: "美洲原住民", re: "american indian|alaska native|native american" },
   // Cryobank lists every part comma-separated; FairFax says "Multi" (a multi-item ancestry list also has a comma).
   { value: "mixed", label: "混血", re: "mixed|multi|," },
 ];
+
+/**
+ * Jewish ancestry: both sources answer it as `jewishAncestry` ("Yes"/"No"); FairFax leaves it empty on some donors
+ * whose parents' origin (`ethnicOrigin`, e.g. "Ukrainian (Jewish)/Polish (Jewish)") says so. Religion alone does not count.
+ */
+const jewishSql = sql`(${data("jewishAncestry")} ~* ${"^\\s*yes"} or (${data("ethnicOrigin")} ~* ${"\\mjew"} and ${data("ethnicOrigin")} !~* ${"non[- ]?jew"}))`;
 
 export const EYE: (FacetOption & { re: string })[] = [
   { value: "brown", label: "棕色", re: "brown" },
@@ -95,6 +105,25 @@ export const CARRIER: (FacetOption & { value: CarrierStatus })[] = [
 ];
 export const CARRIER_LABEL: Record<CarrierStatus, string> = { none: "未检出", carrier: "携带者", pending: "待整理", untested: "无检测" };
 
+/**
+ * 学业表现 filter. School names are anonymised by both banks, so this goes by what the profile states: college GPA
+ * and academic honours (Cryobank `collegeGpa`, `honors`, `academicAwards`). FairFax publishes neither, so its donors
+ * never match. GPA is self-reported; a weighted GPA above 4.0 counts as above the threshold.
+ */
+export const ACADEMIC: FacetOption[] = [
+  { value: "gpa37", label: "本科 GPA 3.7 及以上" },
+  { value: "gpa35", label: "本科 GPA 3.5 及以上" },
+  { value: "honors", label: "有学术荣誉（拉丁荣誉/院长名单/荣誉学院等）" },
+];
+const collegeGpa = sql`nullif(substring(${data("collegeGpa")} from ${"(\\d+(?:\\.\\d+)?)"}), '')::numeric`;
+/** Latin honours, Dean's List, honours college, valedictorian, Phi Beta Kappa, National Merit. */
+const HONORS_RE = "cum laude|summa|magna|\\mdean|honors? college|valedictorian|phi beta kappa|national merit";
+const academicSql: Record<string, SQL> = {
+  gpa37: sql`${collegeGpa} >= 3.7`,
+  gpa35: sql`${collegeGpa} >= 3.5`,
+  honors: sql`(coalesce(${data("honors")}, '') || ' ' || coalesce(${data("academicAwards")}, '')) ~* ${HONORS_RE}`,
+};
+
 /** 可用状态 filter: one status, or "unavailable" = sold out or delisted. */
 export const AVAIL: FacetOption[] = [
   { value: "available", label: "可购买" },
@@ -111,7 +140,7 @@ export const LOOKS: FacetOption[] = [
   { value: "unrated", label: "未评分" },
 ];
 
-export type FacetFilters = { heightMin: number | null; heightMax: number | null; education: string; complexion: string; race: string; eye: string; carrier: string; looks: string; avail: string };
+export type FacetFilters = { heightMin: number | null; heightMax: number | null; education: string; academic: string; complexion: string; race: string; eye: string; carrier: string; looks: string; avail: string };
 
 const pick = (v: string, opts: FacetOption[]) => (opts.some((o) => o.value === v) ? v : "");
 const cm = (v: string) => {
@@ -124,6 +153,7 @@ export function parseFacets(get: (k: string) => string): FacetFilters {
     heightMin: cm(get("hmin")),
     heightMax: cm(get("hmax")),
     education: pick(get("edu"), EDUCATION),
+    academic: pick(get("acad"), ACADEMIC),
     complexion: pick(get("skin"), COMPLEXION),
     race: pick(get("race"), RACE),
     eye: pick(get("eye"), EYE),
@@ -139,6 +169,7 @@ export function facetParams(f: FacetFilters): Record<string, string> {
     hmin: f.heightMin?.toString() ?? "",
     hmax: f.heightMax?.toString() ?? "",
     edu: f.education,
+    acad: f.academic,
     skin: f.complexion,
     race: f.race,
     eye: f.eye,
@@ -162,9 +193,10 @@ export function facetWhere(f: FacetFilters, platforms: { id: string; slug: strin
   if (f.heightMin != null) w.push(sql`${heightCm} >= ${f.heightMin}`);
   if (f.heightMax != null) w.push(sql`${heightCm} <= ${f.heightMax}`);
   if (f.education) w.push(sql`${educationBucket} = ${f.education}`);
+  if (f.academic) w.push(academicSql[f.academic]);
   if (f.complexion) w.push(sql`${complexionBucket} = ${f.complexion}`);
   const race = RACE.find((o) => o.value === f.race);
-  if (race) w.push(sql`${raceText(platforms)} ~* ${race.re}`);
+  if (race) w.push(race.re ? sql`${raceText(platforms)} ~* ${race.re}` : jewishSql);
   const eye = EYE.find((o) => o.value === f.eye);
   if (eye) w.push(sql`${data("eyeColor")} ~* ${eye.re}`);
   if (f.carrier) w.push(eq(records.carrierStatus, f.carrier as CarrierStatus));

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cellText, first, fmtDate } from "@/lib/format";
 import { docFieldLabel, docHitsSql, docTerm, docWhere } from "@/lib/records/doc-search";
-import { AVAIL, AVAIL_LABEL, CARRIER, CARRIER_LABEL, COMPLEXION, EDUCATION, EYE, LOOKS, RACE, facetParams, facetWhere, hasFacets, parseFacets, raceText } from "@/lib/records/facets";
+import { ACADEMIC, AVAIL, AVAIL_LABEL, CARRIER, CARRIER_LABEL, COMPLEXION, EDUCATION, EYE, LOOKS, RACE, facetParams, facetWhere, hasFacets, parseFacets, raceText } from "@/lib/records/facets";
 import { RecordsTable } from "./records-table";
 
 export const dynamic = "force-dynamic";
@@ -129,6 +129,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
           <Input name="hmax" type="number" min={100} max={250} defaultValue={facets.heightMax ?? ""} placeholder="身高≤cm" aria-label="最高身高（cm）" className="w-24" />
         </div>
         <FacetSelect name="edu" label="学历" value={facets.education} options={EDUCATION} />
+        <FacetSelect name="acad" label="学业表现" value={facets.academic} options={ACADEMIC} />
         <FacetSelect name="skin" label="肤色" value={facets.complexion} options={COMPLEXION} />
         <FacetSelect name="race" label="人种" value={facets.race} options={RACE} />
         <FacetSelect name="eye" label="眼睛颜色" value={facets.eye} options={EYE} />
