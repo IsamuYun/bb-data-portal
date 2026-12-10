@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, count, datasets, db, desc, eq, ilike, jobs, or, platforms, syncRuns, type SQL } from "@bb/db";
+import { and, count, datasets, db, desc, eq, ilike, jobs, or, platforms, sql, syncRuns, type SQL } from "@bb/db";
 import { PageShell } from "@/components/layout/page-shell";
 import { ConfirmForm } from "@/components/common/confirm-form";
 import { NativeSelect } from "@/components/common/native-select";
@@ -8,6 +8,9 @@ import { JOB_STATUSES, JobStatusBadge, jobStatusLabel } from "@/components/commo
 import { JobsTable } from "./jobs-table";
 import { CollectByIdForm } from "./collect-by-id-form";
 import { SyncCard, type LastSync } from "./sync-card";
+import { LatestCard, type LatestSourceRow } from "./latest-card";
+import { LATEST_NAME, LATEST_SOURCES } from "@/lib/latest/batch";
+import { latestEveryHours } from "@/lib/latest/schedule";
 import { syncJobsOpen } from "@/lib/cryobank/sync";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,6 +65,14 @@ export default async function JobsPage({ searchParams }: { searchParams: SP }) {
   ]);
   const cryobank = ps.find((p) => p.slug === "cryobank");
   const last = cryobank ? await lastSync(cryobank.id) : null;
+  const latestRows: LatestSourceRow[] = await Promise.all(
+    LATEST_SOURCES.filter((s) => ps.some((p) => p.slug === s)).map(async (s) => ({
+      source: s,
+      name: LATEST_NAME[s],
+      from: s === "cryobank" ? "公开目录的 New 标记" : "官网 New Donors 页面",
+      last: await lastLatest(ps.find((p) => p.slug === s)!.id),
+    })),
+  );
   const sc = Object.fromEntries(statusCounts.map((s) => [s.status, s.n])) as Record<string, number>;
   const retryable = (sc.failed ?? 0) + (sc.cancelled ?? 0) + (sc.auth_required ?? 0) + (sc.skipped ?? 0);
   const scope = { platformId: f.platformId, datasetId: f.datasetId };
@@ -95,6 +106,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SP }) {
       }
     >
       {cryobank ? <SyncCard last={last} /> : null}
+      {latestRows.length ? <LatestCard rows={latestRows} everyHours={latestEveryHours()} /> : null}
 
       <CollectByIdForm
         platforms={ps.map((p) => ({ id: p.id, name: p.name }))}
@@ -158,7 +170,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SP }) {
 }
 
 async function lastSync(platformId: string): Promise<LastSync | null> {
-  const [r] = await db().select().from(syncRuns).where(eq(syncRuns.platformId, platformId)).orderBy(desc(syncRuns.startedAt)).limit(1);
+  const [r] = await db().select().from(syncRuns).where(and(eq(syncRuns.platformId, platformId), sql`${LATEST_KIND} is null`)).orderBy(desc(syncRuns.startedAt)).limit(1);
   if (!r) return null;
   const s = r.stats;
   return {
@@ -169,4 +181,19 @@ async function lastSync(platformId: string): Promise<LastSync | null> {
     error: r.error,
     open: r.status === "done" ? await syncJobsOpen(r.id) : 0,
   };
+}
+
+const LATEST_KIND = sql`${syncRuns.options}->>'kind'`;
+
+/** The last "更新最新批次" run of a platform, as one line. */
+async function lastLatest(platformId: string): Promise<string | null> {
+  const [r] = await db().select().from(syncRuns).where(and(eq(syncRuns.platformId, platformId), sql`${LATEST_KIND} = 'latest'`)).orderBy(desc(syncRuns.startedAt)).limit(1);
+  if (!r) return null;
+  const s = r.stats;
+  const open = r.status === "done" ? await syncJobsOpen(r.id) : 0;
+  const body =
+    r.status === "failed" ? `失败：${r.error}`
+    : !s ? "进行中"
+    : `批次 ${s.listed} 人${s.releasedAt ? `（${s.releasedAt} 发布）` : ""}，新采集 ${s.newQueued}，更新已有 ${s.refreshQueued ?? 0}`;
+  return `${fmtDate(r.startedAt)} · ${body}${open > 0 ? ` · 还有 ${open} 个任务待采集` : ""}`;
 }

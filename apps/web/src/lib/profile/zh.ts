@@ -150,6 +150,9 @@ export function zhMedicalText(text: string, phrase: Translate): string {
 // ---------------------------------------------------------------------------------------------------------------
 // Relatives
 
+/** Age at death as a heading note: "d. 85", "d. age 85", "d. at 85". */
+const DEATH_NOTE = /^d\.?\s*(?:at\s+)?(?:age\s*)?(\d+)$/i;
+
 const RELATIVE: [RegExp, string][] = [
   [/^DONOR$/, "本人"],
   [/^MOTHER$/, "母亲"],
@@ -179,16 +182,26 @@ const RELATIVE: [RegExp, string][] = [
   [/^MATERNAL UNCLES?$/, "舅舅"],
   [/^PATERNAL AUNTS?$/, "姑母"],
   [/^PATERNAL UNCLES?$/, "叔伯"],
-  [/^(MATERNAL|PATERNAL) (MALE|FEMALE)? ?(?:FIRST[- ])?COUSINS?$/, ""],
-  [/^(MATERNAL|PATERNAL) (?:FIRST[- ])?COUSINS?$/, ""],
+  // Cousins come in every word order: "MATERNAL MALE FIRST COUSIN", "FEMALE PATERNAL FIRST COUSIN", "MATERNAL COUSIN, MALE".
+  [/^(?=.*\b(?:MATERNAL|PATERNAL)\b)(?:(?:MATERNAL|PATERNAL|MALE|FEMALE|FIRST)[- ])+COUSINS?(?:,? (?:MALE|FEMALE))?$/, ""],
 ];
 
-/** "PATERNAL MALE COUSIN (B. 1994)" → 父系男性表亲（1994年出生）; unknown wording stays English. */
-export function zhRelation(en: string): string {
+/**
+ * A relative heading split in two: "PATERNAL MALE COUSIN (B. 1994)" → 父系男性表亲 + 1994年出生. Unknown relation wording
+ * stays English, and an unknown note is kept as written.
+ */
+export function zhRelative(en: string): { name: string; note: string } {
   const m = en.trim().match(/^(.*?)\s*(?:\(([^)]*)\))?$/);
-  const base = (m?.[1] ?? en).toUpperCase().replace(/\s+/g, " ");
+  const raw = (m?.[1] ?? en).trim();
+  // "PATERNAL UNCLE #2", "MATERNAL AUNT, FULL", "FULL PATERNAL UNCLE 1": the index and "full" add nothing to the heading.
+  const base = raw
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .replace(/,$/, "")
+    .replace(/^FULL (?=MATERNAL|PATERNAL)|, FULL$/, "")
+    .replace(/ #?\d+$/, "");
   const note = m?.[2]?.trim() ?? "";
-  let zh = en.trim();
+  let zh = "";
   for (const [re, out] of RELATIVE) {
     const r = base.match(re);
     if (!r) continue;
@@ -200,14 +213,20 @@ export function zhRelation(en: string): string {
     }
     break;
   }
-  if (zh === en.trim()) return zh;
   const n =
     note.match(/^b\.?\s*(\d{4})$/i)?.[1] ? `${note.match(/(\d{4})/)![1]}年出生`
-    : note.match(/^d\.?\s*(\d+)s$/i) ? `${note.match(/(\d+)/)![1]}多岁去世`
-    : note.match(/^d\.?\s*(\d+)$/i) ? `${note.match(/(\d+)/)![1]}岁去世`
-    : note.match(/^age\s*(\d+)$/i) ? `${note.match(/(\d+)/)![1]}岁`
+    : note.match(/^d\.?\s*(?:in (?:his|her|their) )?(\d+)s$/i) ? `${note.match(/(\d+)/)![1]}多岁去世`
+    : note.match(DEATH_NOTE) ? `${note.match(DEATH_NOTE)![1]}岁去世`
+    : note.match(/^age\s*(\d+)$|^(\d+)\s*(?:years old|yo)$/i) ? `${note.match(/(\d+)/)![1]}岁`
+    : /^deceased$/i.test(note) ? "已故"
     : note;
-  return n ? `${zh}（${n}）` : zh;
+  return { name: zh || raw, note: n };
+}
+
+/** The heading on one line: 父系男性表亲（1994年出生）. */
+export function zhRelation(en: string): string {
+  const { name, note } = zhRelative(en);
+  return note ? `${name}（${note}）` : name;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -238,22 +257,61 @@ export function zhHealth(h: HealthRecord, phrase: Translate): HealthItem[] {
 
 const NO_DIAGNOSIS = /^(none|no known (health )?(issues|conditions))$/i;
 const DECEASED = /^deceased$/i;
+const NOTHING_REPORTED = "未报告显著疾病";
 
-/** One line per relative: "60多岁确诊2型糖尿病（治疗情况不详）；…；70至80多岁去世，死因不详。" */
+const DIED_AT = /^died at (?:age )?(\d+)$/i;
+const same = (s: string) => s.trim().toLowerCase();
+
+/**
+ * One line per relative, under a heading that is only the relation (外祖父): the heading's note — current age, age at
+ * death, year of birth — goes into the text instead, in order of time: an age or birth year opens it, a death follows
+ * the illnesses: "肾衰竭：84岁确诊；透析；85岁去世；死因：肾脏疾病 - 透析。"
+ *
+ * FairFax gives a deceased relative a heading with the age ("(d. 85)") plus a "Deceased" row that says it again
+ * ("Died at age 85; Lung Cancer - Chemotherapy"), often after rows for the same illness. Nothing is said twice: that
+ * age clause is dropped (or the note is, when a fuller clause gives the age: "Died at age 22 due to sepsis"), and so is
+ * a cause of death made up only of the relative's own diagnoses and treatments.
+ * Whatever is left of that row is the cause of death.
+ */
 export function zhFamily(rows: FamilyRow[], diagnosis: Translate, phrase: Translate): FamilyItem[] {
   const byRelative = new Map<string, FamilyRow[]>();
   for (const r of rows) byRelative.set(r.relation, [...(byRelative.get(r.relation) ?? []), r]);
   return [...byRelative.entries()].map(([relation, rs]) => {
-    const parts = rs.map((r) => {
-      if (NO_DIAGNOSIS.test(r.diagnosis.trim()) && !r.details) return "未报告显著疾病";
-      const details = r.details ? zhMedicalText(r.details, phrase) : "";
-      if (DECEASED.test(r.diagnosis.trim()) || !r.diagnosis) return details || "已故";
-      const name = diagnosis(r.diagnosis);
-      return details ? `${name}：${details}` : name;
+    const { name, note } = zhRelative(relation);
+    const deathAge = note.match(/^(\d+)岁去世$/)?.[1];
+    const isDeceased = (r: FamilyRow) => DECEASED.test(r.diagnosis.trim()) || !r.diagnosis;
+    const said = new Set(rs.filter((r) => !isDeceased(r)).flatMap((r) => [r.diagnosis, ...splitClauses(r.details ?? "")].map(same)));
+    // In order of time: illnesses first, the death last, whatever order the source lists the rows in.
+    const ordered = [...rs.filter((r) => !isDeceased(r)), ...rs.filter(isDeceased)];
+    const parts = ordered.map((r) => {
+      if (NO_DIAGNOSIS.test(r.diagnosis.trim()) && !r.details) return NOTHING_REPORTED;
+      const all = splitClauses(r.details ?? "");
+      const clauses = deathAge ? all.filter((c) => c.match(DIED_AT)?.[1] !== deathAge) : all;
+      const inNote = clauses.length < all.length;
+      if (isDeceased(r)) {
+        if (!inNote) return zhMedicalText(clauses.join("; "), phrase) || (/去世|已故/.test(note) ? "" : "已故");
+        const cause = clauses.filter((c) => !c.split(/\s+-\s+/).every((piece) => said.has(same(piece))));
+        return cause.length ? `死因：${zhMedicalText(cause.join("; "), phrase)}` : "";
+      }
+      const details = zhMedicalText(clauses.join("; "), phrase);
+      const dx = diagnosis(r.diagnosis);
+      return details ? `${dx}：${details}` : dx;
     });
-    return { relation: zhRelation(relation), text: `${parts.join("；")}。` };
+    // "Died at age 22 due to sepsis", "Diagnosed and fatal at age 50": the text itself gives the age at death.
+    const told = deathAge && rs.some((r) => splitClauses(r.details ?? "").some((c) => !DIED_AT.test(c) && new RegExp(`\\b(?:died|fatal)\\b.*\\b${deathAge}\\b`, "i").test(c)));
+    // A bare number is an age when plausible ("PATERNAL AUNT (58)"), otherwise an index telling two aunts apart: dropped.
+    const lead = told ? "" : /^\d+岁$/.test(note) ? `现年${note}` : /^\d+$/.test(note) ? (Number(note) > 12 ? `现年${note}岁` : "") : note;
+    // The death note goes after the illnesses, just before the cause of death; age and birth year open the text.
+    const died = /去世|已故/.test(lead);
+    const before = ordered.map((r, k) => (isDeceased(r) ? "" : parts[k]));
+    const after = ordered.map((r, k) => (isDeceased(r) ? parts[k] : ""));
+    const text = [died ? "" : lead, ...before, died ? lead : "", ...after].filter(Boolean).join("；");
+    return { relation: name, text: `${text || "已故"}。` };
   });
 }
+
+/** Whether a family line says nothing but "未报告显著疾病", after an optional age note. */
+export const nothingReported = (text: string) => new RegExp(`^(?:[^；：]*；)?${NOTHING_REPORTED}。$`).test(text);
 
 export function zhRisk(topics: string[]): string[] {
   if (!topics.length) return ["未发现高于一般人群的特定风险。"];

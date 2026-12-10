@@ -131,9 +131,10 @@ describe("profile for other sources", () => {
 
   it("collapses relatives with nothing reported into one line", () => {
     const quiet = (relation: string) => ({ relation, text: "未报告显著疾病。" });
-    expect(summarizeFamily([quiet("母亲（59岁）"), quiet("兄弟（26岁）"), quiet("兄弟（23岁）"), { relation: "祖父", text: "糖尿病。" }])).toEqual([
+    const aged = (relation: string, age: number) => ({ relation, text: `现年${age}岁；未报告显著疾病。` });
+    expect(summarizeFamily([aged("母亲", 59), aged("兄弟", 26), quiet("兄弟（23岁）"), { relation: "祖父", text: "现年80岁；糖尿病。" }])).toEqual([
       { relation: "其他亲属", text: "母亲、兄弟（2人）均未报告显著疾病。" },
-      { relation: "祖父", text: "糖尿病。" },
+      { relation: "祖父", text: "现年80岁；糖尿病。" },
     ]);
     expect(summarizeFamily([quiet("母亲"), quiet("父亲")])).toHaveLength(2);
   });

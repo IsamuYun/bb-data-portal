@@ -36,6 +36,7 @@ services:
       QWEN_BASE_URL: ${QWEN_BASE_URL:-}
       TRANSLATE_PROVIDER: ${TRANSLATE_PROVIDER:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LATEST_BATCH_EVERY_HOURS: ${LATEST_BATCH_EVERY_HOURS:-}
     volumes:
       - media:/data/media
       - exports:/data/exports

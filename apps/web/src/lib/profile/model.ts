@@ -2,7 +2,7 @@ import type { ManualCarriers, RecordManual } from "@bb/db";
 import type { Questionnaire } from "@/lib/donor-profile/questionnaire";
 import type { ExportMedia } from "@/lib/export/types";
 import type { FamilyRow, HealthRecord } from "@/lib/medical/parse";
-import { zhEducation, zhFamily, zhHealth, zhInterests, zhRisk, type FamilyItem, type HealthItem, type QuestionnaireView, type Translate } from "./zh";
+import { nothingReported, zhEducation, zhFamily, zhHealth, zhInterests, zhRisk, type FamilyItem, type HealthItem, type QuestionnaireView, type Translate } from "./zh";
 
 /**
  * Single-donor profile in the layout of docs/template/babiology_family_donor_*.pdf (page 1: photos, basics,
@@ -169,13 +169,12 @@ export function bmiOf(height: string, weight: string): string {
   return m > 1.2 && kg > 30 ? (kg / (m * m)).toFixed(1) : "";
 }
 
-const NOTHING_REPORTED = "未报告显著疾病。";
 /**
  * Relatives with nothing reported become one summary line, as in the template ("父亲及母亲均未报告显著疾病"), so the
  * page shows the relatives that matter instead of twenty identical rows. Kept as is with fewer than three such rows.
  */
 export function summarizeFamily(items: FamilyItem[]): FamilyItem[] {
-  const quiet = items.filter((f) => f.text === NOTHING_REPORTED);
+  const quiet = items.filter((f) => nothingReported(f.text));
   if (quiet.length < 3) return items;
   const counts = new Map<string, number>();
   for (const f of quiet) {
@@ -183,7 +182,7 @@ export function summarizeFamily(items: FamilyItem[]): FamilyItem[] {
     counts.set(r, (counts.get(r) ?? 0) + 1);
   }
   const names = [...counts].map(([r, n]) => (n > 1 ? `${r}（${n}人）` : r));
-  const rest = items.filter((f) => f.text !== NOTHING_REPORTED);
+  const rest = items.filter((f) => !nothingReported(f.text));
   return [{ relation: rest.length ? "其他亲属" : "家族成员", text: `${names.join("、")}均未报告显著疾病。` }, ...rest];
 }
 

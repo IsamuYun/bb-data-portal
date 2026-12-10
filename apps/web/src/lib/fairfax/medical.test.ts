@@ -88,9 +88,12 @@ describe("parseFairfaxMedical", () => {
   it("feeds page 2 of the single-donor profile", () => {
     const p = buildProfileModel({ externalId: "1234", data: withFairfaxMedical({ medicalProfile: blocks }), zh: null, media: [] });
     expect(p.personalHealth.map((x) => x.label)).toEqual(["手术记录", "过敏记录", "食物不耐受"]);
-    expect(p.familyHistory.map((f) => f.relation)).toEqual(["母亲（60岁）", "兄弟（30岁）", "外祖父（85岁去世）", "姨母（1）", "姨母（2）"]);
+    expect(p.familyHistory.map((f) => f.relation)).toEqual(["母亲", "兄弟", "外祖父", "姨母", "姨母"]);
     expect(p.familyHistory[0].text).toContain("55岁确诊");
-    expect(p.familyHistory[2].text).toContain("85岁去世");
+    expect(p.familyHistory[0].text).toMatch(/^现年60岁；/);
+    // the age at death is said once, then the cause
+    expect(p.familyHistory[2].text).toMatch(/^85岁去世；死因：/);
+    expect(p.familyHistory[2].text.match(/85岁去世/g)).toHaveLength(1);
   });
 
   it("leaves records without a usable capture alone", () => {

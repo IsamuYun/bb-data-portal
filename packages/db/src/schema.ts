@@ -346,7 +346,12 @@ export const syncRuns = pgTable(
   (t) => [index("sync_runs_platform_started_idx").on(t.platformId, t.startedAt)],
 );
 /** `limit` caps each kind of change (new jobs, re-checks, stock updates) for a trial run; null = no cap. */
-export type SyncOptions = { limit?: number | null; includeBatch?: boolean };
+export type SyncOptions = {
+  limit?: number | null;
+  includeBatch?: boolean;
+  /** "latest" = a latest-batch run (collect / re-collect the source's newest donors); absent = a full catalogue sync. */
+  kind?: "latest";
+};
 export type SyncStats = {
   /** Donors in the catalogue (individual sale) / batch-only donors. */
   listed: number;
@@ -362,6 +367,10 @@ export type SyncStats = {
   stockUpdated: number;
   newIds: string[];
   missingIds: string[];
+  /** Latest-batch runs: records of the batch queued for a re-collection, and the batch's release date. */
+  refreshQueued?: number;
+  refreshIds?: string[];
+  releasedAt?: string | null;
 };
 
 export const exports = pgTable("exports", {

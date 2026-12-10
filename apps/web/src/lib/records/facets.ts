@@ -68,10 +68,13 @@ const complexionBucket = caseOf(
 /**
  * Race buckets match when the donor's race text mentions them, so a mixed donor matches each of their parts.
  * "jewish" is ancestry rather than race (a Jewish donor is usually also "white"), so it has its own rule: `jewishSql`.
+ * "eastAsian" / "eastAsianMixed" narrow "asian" by country of origin, which the race text does not carry: `eastAsianSql`.
  */
 export const RACE: (FacetOption & { re: string | null })[] = [
   { value: "white", label: "白人", re: "caucasian|\\mwhite\\M" },
   { value: "asian", label: "亚裔（含南亚）", re: "\\masian\\M|east indian" },
+  { value: "eastAsian", label: "东亚裔（中日韩）", re: null },
+  { value: "eastAsianMixed", label: "东亚裔 + 混血", re: null },
   { value: "latino", label: "拉丁裔", re: "hispanic|latin" },
   { value: "black", label: "黑人", re: "\\mblack\\M|african" },
   { value: "mideast", label: "中东", re: "middle eastern|arab" },
@@ -86,6 +89,21 @@ export const RACE: (FacetOption & { re: string | null })[] = [
  * whose parents' origin (`ethnicOrigin`, e.g. "Ukrainian (Jewish)/Polish (Jewish)") says so. Religion alone does not count.
  */
 const jewishSql = sql`(${data("jewishAncestry")} ~* ${"^\\s*yes"} or (${data("ethnicOrigin")} ~* ${"\\mjew"} and ${data("ethnicOrigin")} !~* ${"non[- ]?jew"}))`;
+
+/**
+ * East Asian (Chinese, Japanese, Korean) origin. Both sources only say "Asian" as race; the country is in Cryobank's
+ * `ancestry` list (`["Chinese", "Korean"]`) and in FairFax's parents' origin (`ethnicOrigin`, e.g. "Taiwanese/Japanese"),
+ * so the two fields are read together.
+ * - `eastAsianMixed`: any East Asian part, so "Korean/French" matches.
+ * - `eastAsian`: nothing but East Asian parts — once those names (and the race word "Asian") are removed, no other
+ *   word is left. "Chinese/Korean" matches; "Chinese/English-Welsh" and `Asian, Caucasian` do not.
+ */
+const originText = sql`(coalesce(${data("ancestry")}, '') || ' ' || coalesce(${data("ethnicOrigin")}, ''))`;
+const EAST_ASIAN_RE = "\\m(chinese|taiwan|hong ?kong|japan|okinawa|korea)";
+const EAST_ASIAN_ONLY_RE = "\\m((han|south|okinawan) )?(chinese|taiwanese|japanese|korean|hong ?kong\\w*|asian)\\M";
+const eastAsianMixedSql = sql`${originText} ~* ${EAST_ASIAN_RE}`;
+const eastAsianSql = sql`(${eastAsianMixedSql} and regexp_replace(${originText}, ${EAST_ASIAN_ONLY_RE}, '', 'gi') !~* '[a-z]')`;
+const RACE_SQL: Record<string, SQL> = { jewish: jewishSql, eastAsian: eastAsianSql, eastAsianMixed: eastAsianMixedSql };
 
 export const EYE: (FacetOption & { re: string })[] = [
   { value: "brown", label: "棕色", re: "brown" },
@@ -196,7 +214,7 @@ export function facetWhere(f: FacetFilters, platforms: { id: string; slug: strin
   if (f.academic) w.push(academicSql[f.academic]);
   if (f.complexion) w.push(sql`${complexionBucket} = ${f.complexion}`);
   const race = RACE.find((o) => o.value === f.race);
-  if (race) w.push(race.re ? sql`${raceText(platforms)} ~* ${race.re}` : jewishSql);
+  if (race) w.push(race.re ? sql`${raceText(platforms)} ~* ${race.re}` : RACE_SQL[race.value]);
   const eye = EYE.find((o) => o.value === f.eye);
   if (eye) w.push(sql`${data("eyeColor")} ~* ${eye.re}`);
   if (f.carrier) w.push(eq(records.carrierStatus, f.carrier as CarrierStatus));

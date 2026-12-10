@@ -72,6 +72,44 @@ describe("medical profile parsing", () => {
     ]);
   });
 
+  it("puts the heading's age note in the text, and says nothing twice for a deceased relative", () => {
+    const zh = zhFamily(
+      [
+        { relation: "MATERNAL GRANDFATHER (d. 85)", diagnosis: "Renal failure", details: "Diagnosed at age 84; Dialysis" },
+        { relation: "MATERNAL GRANDFATHER (d. 85)", diagnosis: "Deceased", details: "Died at age 85; Kidney Disease - Dialysis" },
+        { relation: "MATERNAL GRANDMOTHER (d. 84)", diagnosis: "Lung Cancer", details: "Diagnosed at age 84; Chemotherapy" },
+        { relation: "MATERNAL GRANDMOTHER (d. 84)", diagnosis: "Deceased", details: "Died at age 84; Lung Cancer - Chemotherapy" },
+        { relation: "PATERNAL GRANDFATHER (d. 90)", diagnosis: "Deceased", details: "Died at age 90; Heart attack" },
+        // the source lists the death first: the text still goes illness, then death
+        { relation: "MATERNAL AUNT (d. 70)", diagnosis: "Deceased", details: "Died at age 70; Stroke" },
+        { relation: "MATERNAL AUNT (d. 70)", diagnosis: "Lung Cancer", details: "Diagnosed at age 64" },
+        { relation: "PATERNAL GRANDMOTHER (d. 92)", diagnosis: "Deceased", details: "Died at age 92" },
+        // an age that differs from the heading is information, not a repeat
+        { relation: "PATERNAL UNCLE (d. age 62)", diagnosis: "Deceased", details: "Died at age 61; Stroke" },
+        { relation: "MOTHER (age 60)", diagnosis: "Lung Cancer", details: "Diagnosed at age 55" },
+        { relation: "FATHER (age 62)", diagnosis: "None", details: "" },
+        // a fuller clause already gives the age at death
+        { relation: "PATERNAL UNCLE (d. 50)", diagnosis: "Heart attack", details: "Diagnosed and fatal at age 50" },
+        // a small bare number only tells two relatives apart
+        { relation: "MATERNAL AUNT (2)", diagnosis: "None", details: "" },
+      ],
+      (d) => ({ "Renal failure": "肾衰竭", "Lung Cancer": "肺癌" })[d] ?? d,
+      (p) => ({ Dialysis: "透析", Chemotherapy: "化疗", "Kidney Disease - Dialysis": "肾脏疾病 - 透析", "Heart attack": "心脏病发作", Stroke: "中风" })[p] ?? p,
+    );
+    expect(zh).toEqual([
+      { relation: "外祖父", text: "肾衰竭：84岁确诊；透析；85岁去世；死因：肾脏疾病 - 透析。" },
+      { relation: "外祖母", text: "肺癌：84岁确诊；化疗；84岁去世。" },
+      { relation: "祖父", text: "90岁去世；死因：心脏病发作。" },
+      { relation: "姨母", text: "肺癌：64岁确诊；70岁去世；死因：中风。" },
+      { relation: "祖母", text: "92岁去世。" },
+      { relation: "叔伯", text: "62岁去世；61岁去世；中风。" },
+      { relation: "母亲", text: "现年60岁；肺癌：55岁确诊。" },
+      { relation: "父亲", text: "现年62岁；未报告显著疾病。" },
+      { relation: "叔伯", text: "Heart attack：50岁确诊并因此去世。" },
+      { relation: "姨母", text: "未报告显著疾病。" },
+    ]);
+  });
+
   it("reads the older checklist form: ✓ columns become relatives, comments attach to the nearest row", () => {
     const t = (x: number, y: number, str: string, w = str.length * 4.5): TextItem => ({ str, x, y, w, h: 9 });
     const page: FormPage = {
@@ -145,5 +183,11 @@ describe("Chinese wording rules", () => {
     expect(zhRelation("MATERNAL UNCLE (d. 30s)")).toBe("舅舅（30多岁去世）");
     expect(zhRelation("MATERNAL AUNT (age 68)")).toBe("姨母（68岁）");
     expect(zhRelation("STEPFATHER")).toBe("STEPFATHER");
+    expect(zhRelation("MALE MATERNAL FIRST COUSIN (age 27)")).toBe("母系男性表亲（27岁）");
+    expect(zhRelation("MATERNAL COUSIN, FEMALE")).toBe("母系女性表亲");
+    expect(zhRelation("PATERNAL UNCLE #2 (d. at age 70)")).toBe("叔伯（70岁去世）");
+    expect(zhRelation("MATERNAL UNCLE, FULL (d. 64)")).toBe("舅舅（64岁去世）");
+    // unknown wording keeps its English name, but the note is still read
+    expect(zhRelation("PATERNAL HALF AUNT (age 42)")).toBe("PATERNAL HALF AUNT（42岁）");
   });
 });
