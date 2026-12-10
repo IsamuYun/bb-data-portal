@@ -11,6 +11,9 @@ import { failStaleExports } from "@/lib/export/run";
 import type { ExportFilters } from "@/lib/export/types";
 import { fmtDate } from "@/lib/format";
 import { ExportForm } from "./export-form";
+import { PackageCard, type PackageRow } from "./package-card";
+import { listPackages } from "@/lib/package/dir";
+import { describeImport } from "@/lib/package/plan";
 import { RetryButton } from "./retry-button";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +46,21 @@ export default async function ExportsPage() {
       .orderBy(desc(exports.createdAt))
       .limit(100),
   ]);
+  const packages = await listPackages();
+  const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const packageRows: PackageRow[] = packages.map((p) => ({
+    name: p.name,
+    size: size(p.size),
+    made: fmtDate(p.manifest ? new Date(p.manifest.createdAt) : p.mtime),
+    summary: p.manifest
+      ? `${p.manifest.records} 人（${Object.entries(p.manifest.bySource).map(([k, v]) => `${k} ${v}`).join("，")}），文件 ${Object.keys(p.manifest.files).length} 个；` +
+        (p.manifest.basis.kind === "remote" ? "按对方缺少的内容生成" : p.manifest.basis.since ? `${fmtDate(new Date(p.manifest.basis.since))} 之后的变化` : "全部记录")
+      : "",
+    imported: p.imported ? `${fmtDate(new Date(p.imported.importedAt))} · ${describeImport(p.imported.summary)}` : null,
+    error: p.error,
+  }));
+  const made = packages.map((p) => p.manifest?.createdAt).filter((x): x is string => !!x).sort();
+  const lastMade = made.length ? fmtDate(new Date(made[made.length - 1])) : null;
   const busy = rows.some((r) => r.e.status === "pending" || r.e.status === "running");
 
   return (
@@ -130,6 +148,7 @@ export default async function ExportsPage() {
           </CardContent>
         </Card>
       </div>
+      <PackageCard rows={packageRows} last={lastMade} />
     </PageShell>
   );
 }
