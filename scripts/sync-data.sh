@@ -52,7 +52,7 @@ else
   node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],JSON.stringify({remote:JSON.parse(fs.readFileSync(process.argv[1]))}))' "$WORK/state.json" "$WORK/body.json"
   say "building the package of what the server lacks"
 fi
-docker compose cp "$WORK/body.json" web:/tmp/package-body.json >/dev/null
+docker compose cp "$WORK/body.json" web:/tmp/package-body.json >/dev/null 2>&1
 set +e; here POST /api/sync/package /tmp/package-body.json > "$WORK/built.json" 2> "$WORK/err"; rc=$?; set -e
 if [ "$rc" = 3 ]; then printf '\n\033[32m✓ %s\033[0m\n' "$(cat "$WORK/err")"; exit 0; fi
 [ "$rc" = 0 ] || die "building the package failed: $(cat "$WORK/err")"
@@ -62,13 +62,13 @@ node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1])).problem
 
 # ---- 2. move it ------------------------------------------------------------------------------------------------------
 mkdir -p backups/packages
-docker compose cp "web:$PKG_DIR/$NAME" "backups/packages/$NAME" >/dev/null
+docker compose cp "web:$PKG_DIR/$NAME" "backups/packages/$NAME" >/dev/null 2>&1
 say "copying to the server ($(du -h "backups/packages/$NAME" | cut -f1))"
 ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR/backups/packages'"
 if command -v rsync >/dev/null; then rsync -e ssh --partial --progress "backups/packages/$NAME" "$DEPLOY_HOST:$DEPLOY_DIR/backups/packages/$NAME"
 else scp "backups/packages/$NAME" "$DEPLOY_HOST:$DEPLOY_DIR/backups/packages/$NAME"; fi
 there GET /api/sync/package > /dev/null   # makes sure the packages folder exists in the server's volume
-ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && docker compose cp 'backups/packages/$NAME' 'web:$PKG_DIR/$NAME' && rm -f 'backups/packages/$NAME'" >/dev/null
+ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && docker compose cp 'backups/packages/$NAME' 'web:$PKG_DIR/$NAME' && rm -f 'backups/packages/$NAME'" >/dev/null 2>&1
 cleanup_remote() { [ "$KEEP" = 1 ] || ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && docker compose exec -T -u root web rm -f '$PKG_DIR/$NAME'" || true; }
 
 # ---- 3. preview, confirm, import -------------------------------------------------------------------------------------
