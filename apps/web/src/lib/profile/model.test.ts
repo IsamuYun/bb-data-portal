@@ -1,17 +1,79 @@
 import { describe, expect, it } from "vitest";
+import { dropUnknowns, preferTerms, zhEducation } from "./zh";
+import { hideLowGpa } from "./model";
 import { buildProfileModel, positiveStatus, formatBloodType, formatEyesHair, formatHeight, formatWeight, needsManualCarriers, summarizeFamily } from "./model";
 import { renderProfileHtml } from "./html";
 
 describe("profile formatting", () => {
   it("formats basics like the template", () => {
-    expect(formatHeight(`6'0" (183cm)`)).toBe("6英尺 / 182.9 cm");
-    expect(formatHeight(`6'1" (185cm)`)).toBe("6英尺1英寸 / 185.4 cm");
+    expect(formatHeight(`6'0" (183cm)`)).toBe("6英尺 / 183 cm");
+    expect(formatHeight(`6'1" (185cm)`)).toBe("6英尺1英寸 / 186 cm");
     expect(formatWeight("175 lbs (79kg)")).toBe("175 lb / 约79 kg");
     expect(formatWeight("207 lbs")).toBe("207 lb / 约94 kg");
     expect(formatBloodType("A+")).toBe("A型 Rh阳性（A+）");
     expect(formatBloodType("O-")).toBe("O型 Rh阴性（O-）");
     expect(formatBloodType("Unknown")).toBe("Unknown");
     expect(formatEyesHair("棕色", "黑色", "直发")).toBe("棕眼 / 黑色直发");
+  });
+});
+
+describe("occupation wording", () => {
+  it("keeps only the current occupation and uses the house term for Human Factors Engineer", () => {
+    const zh: Record<string, string> = { occupation: "人因工程师", pastJobs: "软件测试员；实习生" };
+    const rows = zhEducation({ occupation: "Human Factors Engineer", pastJobs: "QA tester; intern" }, (k) => zh[k] ?? "", "学士");
+    expect(rows.find((r) => r.label === "职业")?.value).toBe("人体工学工程师");
+    expect(JSON.stringify(rows)).not.toContain("曾任");
+    expect(preferTerms("人因心理学")).toBe("人体工学心理学");
+    expect(preferTerms("祖父一人因病去世")).toBe("祖父一人因病去世");
+    expect(preferTerms("制作助理（活动）")).toBe("活动制作执行");
+    expect(preferTerms("研究助理")).toBe("研究助理");
+  });
+});
+
+describe("hideLowGpa", () => {
+  it("takes a GPA below 3.5 out of the write-up and leaves the others", () => {
+    expect(hideLowGpa("他以优异成绩毕业（GPA 3.4），现在是工程师。")).toBe("他以优异成绩毕业，现在是工程师。");
+    expect(hideLowGpa("他以优异成绩毕业（GPA 3.9），现在是工程师。")).toBe("他以优异成绩毕业（GPA 3.9），现在是工程师。");
+    expect(hideLowGpa("大学成绩优秀，GPA 3.2。他喜欢徒步。")).toBe("大学成绩优秀。他喜欢徒步。");
+    expect(hideLowGpa("GPA高达3.98")).toBe("GPA高达3.98");
+  });
+});
+
+describe("hand-set occupation", () => {
+  it("replaces the translated occupation on the profile, for either kind of record", () => {
+    const manual = { occupation: "曾任课后项目联合主管；现任辅导教师" };
+    const site = buildProfileModel({ externalId: "1", data: { occupation: "Tutor" }, zh: { occupation: "辅导老师" }, media: [], manual });
+    expect(site.education.find((e) => e.label === "职业")?.value).toBe("曾任课后项目联合主管；现任辅导教师");
+    const own = buildProfileModel({ externalId: "1", data: { occupation: "Tutor", about: "site blurb" }, zh: null, media: [], manual: { title: "标题", about: "第一段\n\n第二段" } });
+    expect(own.title).toBe("标题");
+    expect(own.interests.slice(0, 2)).toEqual(["第一段", "第二段"]);
+    const hidden = buildProfileModel({ externalId: "1", data: { occupation: "Tutor", educationLevel: "High School Diploma" }, zh: null, media: [], manual: { hideEducation: true } });
+    expect(hidden.education.map((e) => e.label)).toEqual(["职业"]);
+    const fam = buildProfileModel({
+      externalId: "1",
+      data: { familyTable: [{ relation: "MATERNAL GRANDFATHER", diagnosis: "Throat cancer", details: "" }, { relation: "MOTHER", diagnosis: "Asthma", details: "" }], familyDiagnoses: ["Throat cancer", "Asthma"] },
+      zh: null,
+      media: [],
+      manual: { family: { 外祖父: "40岁确诊喉癌。" } },
+    });
+    expect(fam.familyHistory).toEqual([{ relation: "外祖父", text: "40岁确诊喉癌。" }, { relation: "母亲", text: "Asthma。" }]);
+    const q = buildProfileModel({ externalId: "1", data: { degrees: ["B.S."], occupation: "Tutor" }, zh: { occupation: "辅导老师" }, media: [], manual });
+    expect(q.education.find((e) => e.label === "职业")?.value).toBe("曾任课后项目联合主管；现任辅导教师");
+  });
+});
+
+describe("dropUnknowns", () => {
+  it("removes statements that something is unknown and keeps the rest", () => {
+    expect(dropUnknowns("2型糖尿病：60多岁确诊；治疗情况不详；70至80多岁去世；死因不详。")).toBe("2型糖尿病：60多岁确诊；70至80多岁去世。");
+    expect(dropUnknowns("肺癌：确诊年龄不详。")).toBe("肺癌。");
+    expect(dropUnknowns("骨质疏松，确诊年龄不详，未治疗。")).toBe("骨质疏松，未治疗。");
+    expect(dropUnknowns("50多岁去世，死因不详")).toBe("50多岁去世");
+    expect(dropUnknowns("85岁去世；死因：未知。")).toBe("85岁去世。");
+    expect(dropUnknowns("未知类型的皮肤癌：70岁确诊；在睡眠中因自然/未知原因去世")).toBe("皮肤癌：70岁确诊；在睡眠中因自然原因去世");
+    expect(dropUnknowns("年老（具体原因未知）；症状不明显；无已知诱因。")).toBe("年老；症状不明显；无已知诱因。");
+    expect(dropUnknowns("1) 阑尾切除。\n2) 治疗细节未知。\n曾使用全身麻醉。")).toBe("1) 阑尾切除。\n曾使用全身麻醉。");
+    expect(dropUnknowns("治疗情况不详。")).toBe("");
+    expect(dropUnknowns("湿疹：见第12页。")).toBe("湿疹。");
   });
 });
 
@@ -39,7 +101,7 @@ describe("buildProfileModel", () => {
     const id = (badges: string[]) => buildProfileModel({ externalId: "1", data: { badges }, zh: null, media: [] }).basics.find((b) => b.label === "身份开放")?.value;
     expect(id(["Non-ID"])).toBe("否（匿名）");
     expect(id(["ID"])).toBe("开放身份（ID）");
-    expect(id([])).toBe("未确认");
+    expect(id([])).toBeUndefined();
   });
 
   it("uses translations, sorts carriers by gene and builds the source note", () => {
@@ -47,7 +109,8 @@ describe("buildProfileModel", () => {
     expect(m.title).toBe("铁人医生");
     expect(m.basics.find((b) => b.label === "出生年份")?.value).toBe("1985年");
     expect(m.basics.find((b) => b.label === "身份开放")?.value).toBe("开放身份（ID）");
-    expect(m.basics.find((b) => b.label === "宗教")?.value).toBe("未提供");
+    expect(m.basics.find((b) => b.label === "宗教")).toBeUndefined();
+    expect(JSON.stringify(m)).not.toMatch(/未提供|未披露|未知|不详/);
     expect(m.carriers.kind === "carrier" && m.carriers.heading).toBe("携带者阳性 · 两项结果");
     expect(m.carriers.kind === "carrier" && m.carriers.items.map((i) => [i.gene, i.disease])).toEqual([
       ["ETHE1", "乙基丙二酸脑病"],
@@ -57,12 +120,12 @@ describe("buildProfileModel", () => {
     expect(m.sources).not.toMatch(/cryobank/i);
   });
 
-  it("states missing screening / medical data instead of leaving holes, and escapes HTML", () => {
+  it("leaves out sections with nothing to show instead of printing placeholders, and escapes HTML", () => {
     const m = buildProfileModel({ externalId: "1", data: { title: "<b>x</b>" }, zh: null, media: [] });
-    expect(m.carriers).toMatchObject({ kind: "unknown", heading: "暂无基因筛查数据" });
+    expect(m.carriers).toMatchObject({ kind: "unknown", heading: "" });
     const html = renderProfileHtml(m, new Map());
     expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
-    expect(html).toContain("暂无个人健康记录");
+    expect(html).not.toMatch(/暂无|未提供|未知|未披露|遗传携带筛查|个人健康记录|家族病史摘要|教育与职业/);
     expect(html).not.toMatch(/<script|https?:\/\//);
   });
   it("words the questionnaire and the parsed medical profile by rules", () => {
@@ -96,9 +159,10 @@ describe("buildProfileModel", () => {
     const m = buildProfileModel({ externalId: "19161", data, zh, media: [] });
     expect(m.education).toEqual([
       { label: "学历 / 专业", value: "医学博士（M.D.）、理学学士（B.S.）；专业：政治学、医学预科" },
-      { label: "学校", value: "未披露；辅修：中文" },
-      { label: "职业经历", value: "医生；有服役经历" },
-      { label: "学业成绩", value: "高中GPA 3.9；大学GPA 3.9；研究生GPA 3.5；荣誉：优秀毕业生" },
+      { label: "辅修", value: "中文" },
+      { label: "职业", value: "医生；有服役经历" },
+      { label: "GPA", value: "高中 3.9；大学 3.9；研究生 3.5" },
+      { label: "学业荣誉", value: "优秀毕业生" },
       { label: "技能 / 运动", value: "组装电脑；数学优秀（微积分水平）；语言：英语；运动：高尔夫、铁人三项" },
     ]);
     expect(m.interests).toEqual(["site blurb", "兴趣爱好：铁人三项比赛。", "最喜欢的动物：猫。"]);

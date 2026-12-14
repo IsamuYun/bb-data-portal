@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FormPage, TextItem } from "@/lib/donor-profile/form";
-import { familyDiagnosisNames, medicalLeftovers, zhClause, zhFamily, zhHealth, zhRelation, zhRisk } from "@/lib/profile/zh";
+import { familyDiagnosisNames, medicalLeftovers, numberedLines, shownGpa, zhDonorHistory, zhClause, zhFamily, zhHealth, zhRelation, zhRisk } from "@/lib/profile/zh";
 import { parseChecklist, parseFamilyTable, parseHealth, parseRiskTopics } from "./parse";
 import { parseMedicalHeader } from "./profile";
 
@@ -39,6 +39,50 @@ describe("medical profile parsing", () => {
     expect(h).toEqual({ surgery: "Yes", procedures: "Wisdom teeth removal at age 16", anesthesia: "Yes", anesthesiaComplications: "None", allergies: "No", allergyDetails: null, foodIntolerance: "No", foodDetails: null });
   });
 
+  it("shows only the parents and the grandparents in the family history", () => {
+    const row = (relation: string, diagnosis = "Asthma") => ({ relation, diagnosis, details: "" });
+    const zh = zhFamily(
+      [row("DONOR"), row("MOTHER"), row("FATHER (age 62)"), row("MATERNAL GRANDFATHER"), row("PATERNAL GRANDMOTHER (d. 85)"), row("BROTHER"), row("MATERNAL AUNT"), row("PATERNAL UNCLE"), row("PATERNAL MALE COUSIN (B. 1994)"), row("MATERNAL COUSIN, FEMALE", "None"), row("SON"), row("MATERNAL GREAT-GRANDMOTHER"), row("PATERNAL HALF-SISTER")],
+      (d) => d,
+      (p) => p,
+    );
+    expect(zh.map((f) => f.relation)).toEqual(["母亲", "父亲", "外祖父", "祖母"]);
+    // The donor's own rows are worded for the personal health record instead.
+    expect(zhDonorHistory([row("DONOR"), row("DONOR", "Eczema"), row("MOTHER")], (d) => d, (p) => p)).toBe("Asthma；Eczema。");
+    expect(zhDonorHistory([row("DONOR", "None"), row("MOTHER")], (d) => d, (p) => p)).toBe("");
+    expect(zhDonorHistory([row("DONOR", "None.")], (d) => d, (p) => p)).toBe("");
+    expect(zhDonorHistory([{ relation: "DONOR", diagnosis: "", details: "DONOR None" }], (d) => d, (p) => p)).toBe("");
+  });
+
+  it("puts a numbered surgery list one item per line, in order, without mistaking a count for a marker", () => {
+    expect(numberedLines("1) 20岁时右侧髋关节置换。2) 24岁时拔除智齿")).toBe("1) 20岁时右侧髋关节置换。\n2) 24岁时拔除智齿。");
+    expect(numberedLines("1) 17岁时拔除智齿 (3)；2) 14岁时拔除前磨牙 (3)")).toBe("1) 17岁时拔除智齿 (3)。\n2) 14岁时拔除前磨牙 (3)。");
+    expect(numberedLines("(1) 19岁阑尾切除 (2) 18岁拔除智齿")).toBe("(1) 19岁阑尾切除。\n(2) 18岁拔除智齿。");
+    expect(numberedLines("1. 8岁疝修补，2. 23岁鼻中隔矫正，3. 2.5岁时住院")).toBe("1. 8岁疝修补。\n2. 23岁鼻中隔矫正。\n3. 2.5岁时住院。");
+    expect(numberedLines("1) 花粉过敏；鼻塞。2）灰尘过敏")).toBe("1) 花粉过敏；鼻塞。\n2）灰尘过敏。");
+    expect(numberedLines("1) 15岁时拔除智齿")).toBe("1) 15岁时拔除智齿");
+    expect(numberedLines("20岁时拔除智齿 2 颗")).toBe("20岁时拔除智齿 2 颗");
+    const h = zhHealth({ surgery: "Yes", procedures: "1) Appendectomy at age eight. 2) Wisdom teeth extraction", anesthesia: "Yes", anesthesiaComplications: "None" } as never, (p) => p);
+    expect(h[0].text).toBe("1) Appendectomy at age eight。\n2) Wisdom teeth extraction。\n曾使用全身麻醉；无麻醉相关并发症。");
+  });
+
+  it("keeps a dot-numbered surgery list whole and reads a bare No as no anaesthesia complications", () => {
+    const h = zhHealth({ surgery: "Yes", procedures: "1. Hernia repair at age 8, 2. Septum repair at age 23", anesthesia: "Yes", anesthesiaComplications: "No" } as never, (p) => p);
+    expect(h[0].text).toBe("1) Hernia repair at age 8。\n2) Septum repair at age 23。\n曾使用全身麻醉；无麻醉相关并发症。");
+  });
+
+  it("puts numbered allergies and food intolerances one per line too", () => {
+    const h = zhHealth({ allergies: "Yes", allergyDetails: "1) Sulfa causes hives; treats with avoidance. 2) Pollen causes runny nose.", foodIntolerance: "Yes", foodDetails: "Lactose" } as never, (p) => p);
+    expect(h.find((x) => x.label === "过敏记录")?.text).toBe("1) Sulfa causes hives；treats with avoidance。\n2) Pollen causes runny nose。");
+    expect(h.find((x) => x.label === "食物不耐受")?.text).toBe("Lactose。");
+  });
+
+  it("prints a GPA only at 3.5 or above on the 4-point scale", () => {
+    expect(["3.5", "3.75", "4", "4.0+", "4.3"].map(shownGpa)).toEqual([true, true, true, true, true]);
+    expect(["3.4", "3.0", "92", "87%", "7.4", "Pass", "89/100", "", undefined].map(shownGpa)).toEqual(Array(9).fill(false));
+  });
+
+
   it("cuts the family table along its ruling lines, carrying a relative over to the next page", () => {
     const t = (x: number, y: number, str: string): TextItem => ({ str, x, y, w: str.length * 5, h: 9 });
     const rule = (x0: number, x1: number, y: number) => ({ x0, x1, y0: y, y1: y + 0.6 });
@@ -66,7 +110,6 @@ describe("medical profile parsing", () => {
     expect(familyDiagnosisNames(rows)).toEqual(["Diabetes Type II", "Alzheimer’s Disease"]);
     const zh = zhFamily(rows, (d) => ({ "Diabetes Type II": "2型糖尿病", "Alzheimer’s Disease": "阿尔茨海默病" })[d] ?? d, (p) => p);
     expect(zh).toEqual([
-      { relation: "本人", text: "未报告显著疾病。" },
       { relation: "外祖父", text: "2型糖尿病：60多岁确诊；治疗情况不详；70至80多岁去世；死因不详。" },
       { relation: "祖母", text: "阿尔茨海默病：70多岁确诊；未治疗；80多岁去世；死因不详。" },
     ]);
@@ -100,13 +143,9 @@ describe("medical profile parsing", () => {
       { relation: "外祖父", text: "肾衰竭：84岁确诊；透析；85岁去世；死因：肾脏疾病 - 透析。" },
       { relation: "外祖母", text: "肺癌：84岁确诊；化疗；84岁去世。" },
       { relation: "祖父", text: "90岁去世；死因：心脏病发作。" },
-      { relation: "姨母", text: "肺癌：64岁确诊；70岁去世；死因：中风。" },
       { relation: "祖母", text: "92岁去世。" },
-      { relation: "叔伯", text: "62岁去世；61岁去世；中风。" },
       { relation: "母亲", text: "现年60岁；肺癌：55岁确诊。" },
       { relation: "父亲", text: "现年62岁；未报告显著疾病。" },
-      { relation: "叔伯", text: "Heart attack：50岁确诊并因此去世。" },
-      { relation: "姨母", text: "未报告显著疾病。" },
     ]);
   });
 

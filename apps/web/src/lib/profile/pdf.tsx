@@ -1,11 +1,12 @@
-import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { Document, Image, Page, Polygon, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { ComponentProps } from "react";
 import { breakable, ensureFonts, FAMILY } from "@/lib/export/pdf";
+import { ETHNICITY_LABEL, type EthnicityTag } from "@/lib/records/ethnicity";
 import type { ProfileImages } from "./html";
 import type { ProfileModel } from "./model";
 
 /** US Letter, same proportions as docs/template/babiology_family_donor_*.pdf (612 × 792 pt). */
-const C = { ink: "#16352d", muted: "#5f7f74", line: "#d6e0dc", panel: "#f1f5f3", panelLine: "#d3ddd8", warm: "#f4f0e7", warmLine: "#e2dccd", bar: "#123d33", zebra: "#eaf1ee", ph: "#eef1ef" };
+const C = { ink: "#16352d", muted: "#5f7f74", line: "#d6e0dc", panel: "#f1f5f3", panelLine: "#d3ddd8", warm: "#f4f0e7", warmLine: "#e2dccd", bar: "#123d33", zebra: "#eaf1ee", ph: "#eef1ef", star: "#1f4fa3", seal: "#b23a2e" };
 const PX = 40; // horizontal padding
 const W = 612 - PX * 2;
 
@@ -15,6 +16,12 @@ const s = StyleSheet.create({
   top: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", marginTop: 24 },
   brand: { fontSize: 15 },
   tag: { fontSize: 7.5, color: C.muted, marginRight: 86, marginBottom: 2 },
+  // Ethnicity badges sit in the corner the tag's right margin keeps clear (86 pt wide, above the title rule).
+  badges: { position: "absolute", top: 17, right: PX, flexDirection: "row", gap: 7 },
+  badge: { alignItems: "center", width: 34 },
+  seal: { width: 20, height: 20, borderRadius: 3.5, backgroundColor: C.seal, alignItems: "center", justifyContent: "center" },
+  sealT: { fontSize: 7, lineHeight: 1.15, color: "#fff" },
+  badgeL: { fontSize: 6.5, color: C.muted, marginTop: 3 },
   h1: { fontSize: 20, marginTop: 6, paddingBottom: 9, borderBottomWidth: 0.75, borderBottomColor: C.line, marginBottom: 10 },
   photos: { flexDirection: "row", justifyContent: "space-between" },
   photosFew: { justifyContent: "center", gap: 4 },
@@ -109,10 +116,35 @@ function Photo({ images, id, style }: { images: ProfileImages; id?: string; styl
   return b ? <Image style={style} src={{ data: b, format: "jpg" }} /> : <View style={[style, { backgroundColor: C.ph }]} />;
 }
 
+/** Jewish: Star of David. East Asian: a red name seal reading 东亚 (no flag: the tag covers several countries). */
+function EthnicityBadge({ tag }: { tag: EthnicityTag }) {
+  return (
+    <View style={s.badge}>
+      {tag === "jewish" ? (
+        <Svg width={20} height={20} viewBox="0 0 20 20">
+          <Polygon points="10,1.5 17.4,14.3 2.6,14.3" stroke={C.star} strokeWidth={1.3} fill="none" />
+          <Polygon points="10,18.5 2.6,5.7 17.4,5.7" stroke={C.star} strokeWidth={1.3} fill="none" />
+        </Svg>
+      ) : (
+        <View style={s.seal}>
+          <Text style={s.sealT}>东</Text>
+          <Text style={s.sealT}>亚</Text>
+        </View>
+      )}
+      <Text style={s.badgeL}>{ETHNICITY_LABEL[tag]}</Text>
+    </View>
+  );
+}
+
 function Header({ m, title }: { m: ProfileModel; title: string }) {
   return (
     <>
       <View style={s.bar} fixed />
+      {m.ethnicity.length ? (
+        <View style={s.badges}>
+          {m.ethnicity.map((t) => <EthnicityBadge key={t} tag={t} />)}
+        </View>
+      ) : null}
       <View style={s.top}>
         <Text style={s.brand}>Babiology Family</Text>
         <Text style={s.tag}>DONOR PROFILE / {m.donorNo}</Text>
@@ -183,7 +215,8 @@ function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: Profi
             ))}
           </View>
         </View>
-        <Section zh="教育与职业" en="EDUCATION & WORK" tight={c1} />
+        {/* A section with nothing to show is left out whole, heading included: the page never prints a placeholder. */}
+        {m.education.length ? <Section zh="教育与职业" en="EDUCATION & WORK" tight={c1} /> : null}
         {m.education.length ? (
           <View style={[s.card, d1 ? s.cardD : {}, c1 ? s.cardC : {}]}>
             {m.education.map((e) => (
@@ -193,11 +226,9 @@ function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: Profi
               </View>
             ))}
           </View>
-        ) : (
-          <Text style={s.empty}>暂无教育与职业信息。</Text>
-        )}
-        <Section zh="兴趣与个人亮点" en="INTERESTS & PERSONALITY" tight={c1} />
-        {m.interests.length ? m.interests.map((p, i) => <T key={i} style={[s.para, d1 ? s.paraD : {}, c1 ? s.paraC : {}]}>{p}</T>) : <Text style={s.empty}>暂无。</Text>}
+        ) : null}
+        {m.interests.length ? <Section zh="兴趣与个人亮点" en="INTERESTS & PERSONALITY" tight={c1} /> : null}
+        {m.interests.map((p, i) => <T key={i} style={[s.para, d1 ? s.paraD : {}, c1 ? s.paraC : {}]}>{p}</T>)}
         <Footer m={m} />
       </Page>
       )}
@@ -205,6 +236,8 @@ function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: Profi
       {only === 1 ? null : (
       <Page size="LETTER" style={[s.page, c2 ? s.pageC : {}]}>
         <Header m={m} title="健康与遗传资料" />
+        {c.heading ? (
+        <>
         <Section zh="遗传携带筛查" en="GENETIC CARRIER SCREENING" tight={t2} />
         <View style={[s.carrier, t2 ? s.carrierT : {}]} wrap={false}>
           <T style={s.carrierH}>{c.heading}</T>
@@ -222,7 +255,9 @@ function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: Profi
             : null}
           <T style={s.note}>{c.note}</T>
         </View>
-        <Section zh="个人健康记录" en="PERSONAL HEALTH" tight={t2} />
+        </>
+        ) : null}
+        {m.personalHealth.length ? <Section zh="个人健康记录" en="PERSONAL HEALTH" tight={t2} /> : null}
         {m.personalHealth.length ? (
           m.personalHealth.map((h) => (
             <View key={h.label} style={[s.hRow, d2 ? s.hRowD : {}, c2 ? s.hRowC : {}]} wrap={false}>
@@ -230,10 +265,8 @@ function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: Profi
               <T style={[s.hV, c2 ? s.hTextC : {}]}>{h.text}</T>
             </View>
           ))
-        ) : (
-          <Text style={s.empty}>暂无个人健康记录（病史报告尚未采集或解析）。</Text>
-        )}
-        <Section zh="家族病史摘要" en="FAMILY HISTORY" tight={t2} />
+        ) : null}
+        {m.familyHistory.length ? <Section zh="家族病史摘要" en="FAMILY HISTORY" tight={t2} /> : null}
         {m.familyHistory.length ? (
           <View style={s.fam}>
             {m.familyHistory.map((f, i) => (
@@ -243,9 +276,7 @@ function ProfileDoc({ m, images, dense, only }: { m: ProfileModel; images: Profi
               </View>
             ))}
           </View>
-        ) : (
-          <Text style={s.empty}>暂无家族病史摘要。</Text>
-        )}
+        ) : null}
         {m.riskAssessment.map((r, i) => (
           <T key={i} style={[s.risk, d2 ? s.riskD : {}, c2 ? s.riskC : {}]}>{`原报告评估：${r}`}</T>
         ))}

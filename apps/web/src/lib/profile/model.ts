@@ -1,8 +1,9 @@
 import type { ManualCarriers, RecordManual } from "@bb/db";
 import type { Questionnaire } from "@/lib/donor-profile/questionnaire";
 import type { ExportMedia } from "@/lib/export/types";
+import { ethnicityTags, type EthnicityTag } from "@/lib/records/ethnicity";
 import type { FamilyRow, HealthRecord } from "@/lib/medical/parse";
-import { nothingReported, zhEducation, zhFamily, zhHealth, zhInterests, zhRisk, type FamilyItem, type HealthItem, type QuestionnaireView, type Translate } from "./zh";
+import { dropUnknowns, nothingReported, preferTerms, zhDonorHistory, zhEducation, zhFamily, zhHealth, zhInterests, zhRisk, type FamilyItem, type HealthItem, type QuestionnaireView, type Translate } from "./zh";
 
 /**
  * Single-donor profile in the layout of docs/template/babiology_family_donor_*.pdf (page 1: photos, basics,
@@ -12,6 +13,8 @@ import { nothingReported, zhEducation, zhFamily, zhHealth, zhInterests, zhRisk, 
  */
 export type ProfileModel = {
   donorNo: string;
+  /** Badges for the header's top-right corner (currently Jewish ancestry only); empty for everyone else. */
+  ethnicity: EthnicityTag[];
   /** Chinese title line next to the donor number (translated profile title). */
   title: string;
   adultPhotos: ExportMedia[];
@@ -70,16 +73,33 @@ const CN_NUM = ["零", "一", "两", "三", "四", "五", "六", "七", "八", "
 export const cnCount = (n: number) => (n >= 0 && n <= 10 ? CN_NUM[n] : String(n));
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
+/**
+ * A GPA below 3.5 mentioned in the bank's write-up is taken out, like the questionnaire's: "（GPA 3.4）" goes whole,
+ * a bare "GPA 3.4" loses the figure's phrase.
+ */
+export function hideLowGpa(text: string): string {
+  const low = (n: string) => Number(n) < 3.5;
+  return text
+    .replace(/[（(][^（()）]*GPA[^（()）\d]{0,8}(\d(?:\.\d+)?)[^（()）]*[)）]/gi, (all, n: string) => (low(n) ? "" : all))
+    .replace(/[，,]?\s*(?:平均)?GPA[^\d，。；,.;]{0,8}(\d(?:\.\d+)?)(?!\d)/gi, (all, n: string) => (low(n) ? "" : all));
+}
+
+/** Whether a value says something: not empty and not a bare "unknown". */
+const stated = (v: string) => !!v.trim() && !/^(未知|不详|未披露|未提供|未确认|unknown|n\/a|not (?:disclosed|available|provided|known))[。.]?$/i.test(v.trim());
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(str).filter(Boolean) : str(v) ? [str(v)] : []);
 
-/** 6'0" (183cm) → 6英尺 / 182.9 cm; 6'1" → 6英尺1英寸 / 185.4 cm (呎 is outside the PDF font's GB2312 subset). Falls back to the raw text. */
+/**
+ * 6'0" (183cm) → 6英尺 / 183 cm; 6'1" → 6英尺1英寸 / 186 cm (呎 is outside the PDF font's GB2312 subset). A converted
+ * height with a fraction is shown as the next whole centimetre (185.4 → 186). Falls back to the raw text.
+ */
 export function formatHeight(raw: string): string {
   const m = raw.match(/(\d)\s*['’]\s*(\d{1,2})?/);
-  if (!m) return raw;
+  if (!m) return raw.replace(/(\d{2,3})\.\d+(\s*cm)/gi, (_, whole: string, unit: string) => `${Number(whole) + 1}${unit}`);
   const ft = Number(m[1]);
   const inch = Number(m[2] ?? 0);
-  const cm = (ft * 12 + inch) * 2.54;
-  return `${ft}英尺${inch ? `${inch}英寸` : ""} / ${cm.toFixed(1)} cm`;
+  // Rounded to 0.01 first so a float artefact (e.g. 152.40000000000003) does not count as a fraction.
+  const cm = Math.ceil(Math.round((ft * 12 + inch) * 254) / 100);
+  return `${ft}英尺${inch ? `${inch}英寸` : ""} / ${cm} cm`;
 }
 
 /** 175 lbs (79kg) → 175 lb / 约79 kg. */
@@ -140,6 +160,7 @@ export function carrierStatus(result: string): string {
   if (/silent/i.test(result)) return "静默携带者";
   if (/possible/i.test(result)) return "可能携带者";
   if (/increased/i.test(result)) return "携带风险升高";
+  if (/duplication/i.test(result)) return "基因重复携带者";
   return "";
 }
 
@@ -232,13 +253,15 @@ function carrierBlock(data: Data, zh: Data | null): CarrierBlock {
     items.sort((a, b) => Number(b.alert) - Number(a.alert) || a.gene.localeCompare(b.gene));
     return carrierResult(items, panel);
   }
-  if (panel) return { kind: "unknown", heading: "筛查结果待人工整理", note: `报告为 ${panel}，暂不支持自动提取，请查看原始报告。` };
-  return { kind: "unknown", heading: "暂无基因筛查数据", note: "尚未采集到基因携带者筛查报告。" };
+  // Reader-facing wording: say where the result is, never how the portal processes reports.
+  if (panel) return { kind: "unknown", heading: "筛查结果详见检测报告", note: `该捐献者已完成基因携带者筛查，检测项目：${panel}。各项结果以检测机构出具的原始报告为准，本页不作摘录。` };
+  // No screening report: an empty heading tells the page to leave the section out rather than print a placeholder.
+  return { kind: "unknown", heading: "", note: "" };
 }
 
 export function buildProfileModel(input: ProfileInput): ProfileModel {
   const { data, zh } = input;
-  const t = (k: string) => str(zh?.[k]) || str(data[k]);
+  const t = (k: string) => preferTerms(str(zh?.[k]) || str(data[k]));
   const tl = (k: string) => (list(zh?.[k]).length ? list(zh?.[k]) : list(data[k]));
   const byField = (field: string) =>
     input.media
@@ -257,34 +280,39 @@ export function buildProfileModel(input: ProfileInput): ProfileModel {
     { label: "BMI", value: str(data.bmi) || bmiOf(str(data.height), str(data.weight)) },
     { label: "眼睛 / 头发", value: formatEyesHair(t("eyeColor"), t("hairColor"), t("hairTexture")) },
     { label: "血型", value: str(data.bloodType) ? formatBloodType(str(data.bloodType)) : "" },
-    { label: "祖源", value: tl("ancestry").join("、") },
+    { label: "祖源", value: tl("ancestry").filter(stated).filter((a) => !/不详|未知|unknown/i.test(a)).join("、") },
     { label: "宗教", value: t("religion") },
-    { label: "身份开放", value: idRelease ?? "未确认" },
+    { label: "身份开放", value: idRelease ?? "" },
     { label: "CMV抗体", value: t("cmvStatus") },
-  ].map((b) => ({ ...b, value: b.value || "未提供" }));
+  ].filter((b) => stated(b.value)); // a fact the source does not give is left off, not printed as "未提供"
 
   // Questionnaire (extended profile) answers, when captured; otherwise only the site's education fields are known.
   // `occupation` alone is also a site field (Fairfax): it does not mean a questionnaire was parsed.
   const q = (QUESTIONNAIRE_KEYS.some((k) => k !== "occupation" && k in data) ? data : null) as QuestionnaireView | null;
-  const tq = (k: keyof Questionnaire) => t(k);
+  // A hand-set wording of the occupation (records.manual) replaces the translated one.
+  const occupation = str(input.manual?.occupation) || t("occupation");
+  const tq = (k: keyof Questionnaire) => (k === "occupation" ? occupation : t(k));
   const siteDegree = [t("educationLevel"), t("areaOfStudy")].filter(Boolean).join("；");
   const education = (
     q
       ? zhEducation(q, tq, t("educationLevel"))
       : [
           { label: "学历 / 专业", value: siteDegree },
-          { label: "职业", value: t("occupation") },
+          { label: "职业", value: occupation },
           { label: "喜爱的科目", value: tl("favoriteSubject").join("、") },
           { label: "兴趣 / 运动", value: (tl("interests").length ? tl("interests") : tl("hobbies")).join("、") },
           { label: "人生目标", value: tl("personalGoals").join("、") },
         ]
-  ).filter((e) => e.value);
+  )
+    .filter((e) => !(input.manual?.hideEducation && e.label === "学历 / 专业"))
+    .map((e) => ({ ...e, value: dropUnknowns(e.value) }))
+    .filter((e) => stated(e.value));
 
-  const about = t("about")
+  const about = (str(input.manual?.about) || t("about"))
     .split(/\n\s*\n|\n/)
     .map((p) => p.trim())
     .filter(Boolean);
-  const interests = [...about, ...(q ? zhInterests(q, tq) : [])].map(scrubSource);
+  const interests = [...about, ...(q ? zhInterests(q, tq) : [])].map(scrubSource).map(hideLowGpa);
 
   // Medical Profile: parsed fields worded by rules (zh.ts); dictionary translations of the leftover clauses and the
   // diagnosis names are looked up position by position. Records parsed by the earlier model summary keep theirs.
@@ -292,8 +320,23 @@ export function buildProfileModel(input: ProfileInput): ProfileModel {
   const diagnosis = aligned(data.familyDiagnoses, zh?.familyDiagnoses);
   const healthRecord = data.healthRecord && typeof data.healthRecord === "object" ? (data.healthRecord as HealthRecord) : null;
   const familyTable = Array.isArray(data.familyTable) ? (data.familyTable as FamilyRow[]) : null;
-  const personalHealth = healthRecord ? zhHealth(healthRecord, phrase) : legacyItems<HealthItem>(data.personalHealth);
-  const familyHistory = summarizeFamily(familyTable ? zhFamily(familyTable, diagnosis, phrase) : legacyItems<FamilyItem>(data.familyHistory));
+  // Nothing on the page says that a fact is unknown: those statements are removed, and an entry left empty goes with them.
+  const known = <T extends { text: string }>(items: T[]) => items.map((it) => ({ ...it, text: dropUnknowns(it.text) })).filter((it) => it.text);
+  // The donor's own diagnoses belong with the personal health record, not among the relatives: the family table's
+  // donor rows (or an earlier summary's 本人 entry) become its 既往病史 line, and the family section lists relatives only.
+  const legacyFamily = legacyItems<FamilyItem>(data.familyHistory);
+  const ownHistory = familyTable
+    ? zhDonorHistory(familyTable, diagnosis, phrase)
+    : legacyFamily.filter((f) => f.relation === "本人" && !nothingReported(f.text)).map((f) => f.text).join("");
+  const personalHealth = known([
+    ...(ownHistory ? [{ label: "既往病史", text: ownHistory }] : []),
+    ...(healthRecord ? zhHealth(healthRecord, phrase) : legacyItems<HealthItem>(data.personalHealth)),
+  ]);
+  // A hand-written line (records.manual.family) replaces the generated wording for that relative.
+  const ownWording = input.manual?.family ?? {};
+  const familyHistory = summarizeFamily(
+    known(familyTable ? zhFamily(familyTable, diagnosis, phrase) : legacyFamily.filter((f) => f.relation !== "本人")).map((f) => (str(ownWording[f.relation]) ? { ...f, text: str(ownWording[f.relation]) } : f)),
+  );
   const riskAssessment = Array.isArray(data.riskTopics) ? zhRisk(tl("riskTopics")) : list(data.riskAssessment);
 
   const consult = str(data.medicalConsultDate);
@@ -313,8 +356,10 @@ export function buildProfileModel(input: ProfileInput): ProfileModel {
 
   return {
     donorNo: input.externalId,
+    // Only the Jewish badge is shown for now; East Asian tags are computed but held back.
+    ethnicity: ethnicityTags(data).filter((t) => t === "jewish"),
     // A short tagline after the donor number; sources without a profile title fall back to the occupation.
-    title: scrubSource(t("title") || t("occupation")),
+    title: scrubSource(str(input.manual?.title) || t("title") || occupation),
     adultPhotos: byField("adulthoodPhotos"),
     childPhotos: byField("childhoodPhotos"),
     basics,

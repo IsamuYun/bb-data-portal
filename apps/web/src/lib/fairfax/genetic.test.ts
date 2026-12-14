@@ -125,4 +125,49 @@ describe("fairfax carrier findings", () => {
     // An unknown wording is left for manual review.
     expect(fairfaxGeneticFromPages([rows("Normal", "Duplication detected: Alpha Thalassemia (HBA1/HBA2) aaa/aa")]).gtsCarriers).toBeNull();
   });
+
+  it("reads a single-disease row whose result is just the status (donor 4306)", () => {
+    const page: FormPage = {
+      paths: [cell(448.6, 470.5), cell(404, 448.1)],
+      items: [
+        t(485.9, 77.6, "Genetic Test*"),
+        t(485.9, 232.9, "Result"),
+        t(485.9, 388, "Comments/"),
+        t(461.9, 77.6, "Additional standard testing attached- 19 diseases by genotyping"),
+        t(461.9, 233.2, "Negative for genes tested"),
+        t(430, 77.6, "Biotinidase Deficiency (BTD)"),
+        t(430, 233.2, "Carrier"),
+        t(430, 388.6, "Partner testing is recommended before using this donor"),
+      ],
+    };
+    const g = fairfaxGeneticFromPages([page]);
+    expect(g.gtsPanel).toBe("Additional standard testing (19 diseases)");
+    expect(g.gtsCarriers).toEqual([{ gene: "BTD", disease: "Biotinidase Deficiency", result: "Carrier", variant: "" }]);
+  });
+
+  it("reads findings written as CARRIER for …, and does not read a denial as one (donor 7137)", () => {
+    expect(
+      findingsOf(
+        "POSSIBLE CARRIER for Congenital Adrenal Hyperplasia, 21-Hydroxylase Deficiency (CYP21A2) CARRIER for Congenital Nephrotic Syndrome, PLCE1-Related CARRIER for Usher Syndrome, Type 2A (USH2A) Negative for other genes sequenced.",
+      ),
+    ).toEqual([
+      { gene: "CYP21A2", disease: "Congenital Adrenal Hyperplasia, 21-Hydroxylase Deficiency", result: "Possible Carrier", variant: "" },
+      { gene: "PLCE1", disease: "Congenital Nephrotic Syndrome, PLCE1-Related", result: "Carrier", variant: "" },
+      { gene: "USH2A", disease: "Usher Syndrome, Type 2A", result: "Carrier", variant: "" },
+    ]);
+    expect(findingsOf("Not a carrier for Cystic Fibrosis")).toEqual([]);
+    // "…duplication Carrier: X": the word before the marker belongs to the sentence above (donor 6814).
+    expect(findingsOf("One copy of the alpha 4.2 duplication Carrier: Segawa Syndrome (TH) Increased risk to be a carrier: Spinal Muscular Atrophy (SMN1). Risk is 1/34")).toEqual([
+      { gene: "TH", disease: "Segawa Syndrome", result: "Carrier", variant: "" },
+      { gene: "SMN1", disease: "Spinal Muscular Atrophy", result: "Increased Carrier Risk", variant: "Risk is 1/34" },
+    ]);
+    expect(findingsOf("Carrier: Glanzmann Thrombasthenia (ITGB3) Increased risk to be a carrier for Spinal Muscular Atrophy (SMN1)")).toEqual([
+      { gene: "ITGB3", disease: "Glanzmann Thrombasthenia", result: "Carrier", variant: "" },
+      { gene: "SMN1", disease: "Spinal Muscular Atrophy", result: "Increased Carrier Risk", variant: "" },
+    ]);
+    expect(findingsOf("Increased Carrier Risk: Spinal muscular atrophy (SMN1). Carrier risk is 1/34 Duplication carrier for Alpha thalassemia (HBA1/HBA2) aaa/aa")).toEqual([
+      { gene: "SMN1", disease: "Spinal muscular atrophy", result: "Increased Carrier Risk", variant: "Carrier risk is 1/34" },
+      { gene: "HBA1/HBA2", disease: "Alpha thalassemia", result: "Duplication Carrier", variant: "aaa/aa" },
+    ]);
+  });
 });

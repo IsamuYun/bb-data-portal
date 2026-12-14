@@ -13,6 +13,82 @@ export type Translate = (en: string) => string;
 /** Drop trailing sentence punctuation so pieces can be joined with "；" and closed with one "。". */
 export const tidy = (s: string) => s.trim().replace(/[\s。.;；!！,，、:：]+$/u, "");
 
+/** House wording for terms the machine translation renders differently (Human Factors → 人体工学, not 人因). */
+// Only before 工程/心理/学/设计, so a sentence like "某人因病去世" is left alone.
+const PREFERRED_TERMS: [RegExp, string][] = [
+  [/人因(?=工程|心理|学|设计)/g, "人体工学"],
+  // Production Assistant: the trade's own name for the same entry-level role, not a higher rank.
+  [/^制作助理[（(]活动[)）]$/g, "活动制作执行"],
+  [/^制作助理$/g, "制作执行"],
+];
+export const preferTerms = (s: string) => PREFERRED_TERMS.reduce((out, [re, to]) => out.replace(re, to), s);
+
+// Also a pointer into the source report ("见第12页"): it says nothing to a reader who does not hold that report.
+const UNKNOWN = /未知|不详|未披露|未提供|不清楚|不明(?!显)|不确定|见第\s*\d+\s*页|\bunknown\b|\bnot known\b|\bunsure\b|\bsee page\b/i;
+/** A label whose statement was dropped says nothing on its own ("死因：不详" → gone), unlike a diagnosis name. */
+const BARE_LABEL = /^(死因|诱因|促成因素|治疗|治疗情况|麻醉并发症|原因)$/;
+
+/**
+ * The profile never prints that something is unknown: such statements are removed and the rest of the sentence stays.
+ * "肺癌：确诊年龄不详；化疗；死因不详。" → "肺癌：化疗。"; "未知类型的皮肤癌" → "皮肤癌"; "因自然/未知原因去世" → "因自然原因去世".
+ * A text left with nothing comes back empty.
+ */
+export function dropUnknowns(text: string): string {
+  const line = (l: string) => {
+    const cleaned = l
+      .replace(/[（(][^（()）]*(?:未知|不详|不明(?!显)|不清楚|不确定|unknown)[^（()）]*[)）]/gi, "")
+      .replace(/未知类型的|类型(?:未知|不详|不明)的?/g, "")
+      .replace(/\/(?:未知|不明)|(?:未知|不明)\//g, "")
+      .replace(/因(?:未知|不明)原因/g, "");
+    const kept = cleaned
+      .split(/[；;]/)
+      .map((clause) => {
+        const at = clause.search(/[：:]/);
+        const head = at > 0 ? clause.slice(0, at).trim() : "";
+        const body = (at > 0 ? clause.slice(at + 1) : clause)
+          .split(/[，,]/)
+          .map((part) => part.trim())
+          .filter((part) => part && !UNKNOWN.test(part))
+          .join("，");
+        if (head && UNKNOWN.test(head)) return body;
+        if (!head) return body;
+        return body ? `${head}：${body}` : BARE_LABEL.test(head) ? "" : head;
+      })
+      .map((c) => tidy(c))
+      .filter(Boolean);
+    return kept.length ? `${kept.join("；")}${/[。.]\s*$/.test(l) ? "。" : ""}` : "";
+  };
+  return text.split("\n").map(line).filter(Boolean).join("\n");
+}
+
+/** How a numbered list writes item `n`: "2)" / "2）", "(2)" / "（2）", or "2." / "2、". A list keeps to one style throughout. */
+const MARKERS: ((n: number) => string)[] = [(n) => `(?<![\\d(（.])${n}[)）]`, (n) => `[(（]${n}[)）]`, (n) => `(?<![\\d.])${n}[.、](?!\\d)`];
+
+/** Where item `n` starts in `text` at or after `from`, in the given style; -1 if absent. */
+function markerAt(text: string, style: (n: number) => string, n: number, from: number): number {
+  const re = new RegExp(style(n), "g");
+  re.lastIndex = from;
+  return re.exec(text)?.index ?? -1;
+}
+
+/**
+ * A numbered list written as one run ("1) …。2) …") with each item on its own line, every line closed with "。".
+ * Only a text that opens with item 1 and goes on to item 2 counts; items are found in order and in the style of
+ * item 1, so a count inside an item ("拔除智齿 (3)") is not taken for a marker. Anything else is returned unchanged.
+ */
+export function numberedLines(text: string): string {
+  const style = MARKERS.find((m) => markerAt(text, m, 1, 0) === 0);
+  if (!style) return text;
+  const starts = [0];
+  for (let n = 2; ; n++) {
+    const at = markerAt(text, style, n, starts[starts.length - 1] + 1);
+    if (at < 0) break;
+    starts.push(at);
+  }
+  if (starts.length < 2) return text;
+  return starts.map((at, i) => `${tidy(text.slice(at, starts[i + 1]))}。`).join("\n");
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Medical clauses
 
@@ -238,24 +314,39 @@ const NO = /^no\b/i;
 export type HealthItem = { label: string; text: string };
 export type FamilyItem = { relation: string; text: string };
 
+/** "1. Hernia repair, 2. …" → "1) Hernia repair, 2) …": the clause splitter would take the dots for full stops. */
+const undot = (raw: string) => (/^\s*1\.\s/.test(raw) ? raw.replace(/(^|[\s,;])(\d{1,2})\.(?=\s+\S)/g, "$1$2)") : raw);
+
 export function zhHealth(h: HealthRecord, phrase: Translate): HealthItem[] {
   const out: HealthItem[] = [];
   if (h.surgery) {
     if (NO.test(h.surgery)) out.push({ label: "手术记录", text: "无手术史。" });
     else {
-      const bits = [h.procedures ? zhMedicalText(h.procedures, phrase) : "有手术史"];
+      const procedures = h.procedures ? zhMedicalText(undot(h.procedures), phrase) : "有手术史";
+      const bits: string[] = [];
       if (h.anesthesia && YES.test(h.anesthesia)) bits.push("曾使用全身麻醉");
-      if (h.anesthesiaComplications && /^none\b/i.test(h.anesthesiaComplications)) bits.push("无麻醉相关并发症");
+      if (h.anesthesiaComplications && /^(none|no)\b/i.test(h.anesthesiaComplications)) bits.push("无麻醉相关并发症");
       else if (h.anesthesiaComplications) bits.push(`麻醉并发症：${zhMedicalText(h.anesthesiaComplications, phrase)}`);
-      out.push({ label: "手术记录", text: `${bits.join("；")}。` });
+      // Numbered procedures go one per line, with the anaesthesia remarks (about all of them) on a line of their own.
+      const lines = numberedLines(procedures);
+      const text = lines.includes("\n") ? [lines, ...(bits.length ? [`${bits.join("；")}。`] : [])].join("\n") : `${[procedures, ...bits].join("；")}。`;
+      out.push({ label: "手术记录", text });
     }
   }
-  if (h.allergies) out.push({ label: "过敏记录", text: NO.test(h.allergies) ? "无过敏史。" : `${zhMedicalText(h.allergyDetails ?? "有过敏史", phrase)}。` });
-  if (h.foodIntolerance) out.push({ label: "食物不耐受", text: NO.test(h.foodIntolerance) ? "无食物不耐受。" : `${zhMedicalText(h.foodDetails ?? "有食物不耐受", phrase)}。` });
+  // Numbered allergies / intolerances go one per line, like the procedures.
+  const listed = (details: string) => {
+    const zh = zhMedicalText(undot(details), phrase);
+    const lines = numberedLines(zh);
+    return lines.includes("\n") ? lines : `${zh}。`;
+  };
+  if (h.allergies) out.push({ label: "过敏记录", text: NO.test(h.allergies) ? "无过敏史。" : listed(h.allergyDetails ?? "有过敏史") });
+  if (h.foodIntolerance) out.push({ label: "食物不耐受", text: NO.test(h.foodIntolerance) ? "无食物不耐受。" : listed(h.foodDetails ?? "有食物不耐受") });
   return out;
 }
 
-const NO_DIAGNOSIS = /^(none|no known (health )?(issues|conditions))$/i;
+const SHOWN_RELATIVES = new Set(["父亲", "母亲", "祖父", "祖母", "外祖父", "外祖母"]);
+const DONOR = new Set(["本人"]);
+const NO_DIAGNOSIS = /^(none|no known (health )?(issues|conditions))\.?$/i;
 const DECEASED = /^deceased$/i;
 const NOTHING_REPORTED = "未报告显著疾病";
 
@@ -273,9 +364,12 @@ const same = (s: string) => s.trim().toLowerCase();
  * a cause of death made up only of the relative's own diagnoses and treatments.
  * Whatever is left of that row is the cause of death.
  */
-export function zhFamily(rows: FamilyRow[], diagnosis: Translate, phrase: Translate): FamilyItem[] {
+export function zhFamily(rows: FamilyRow[], diagnosis: Translate, phrase: Translate, shown: Set<string> = SHOWN_RELATIVES): FamilyItem[] {
   const byRelative = new Map<string, FamilyRow[]>();
-  for (const r of rows) byRelative.set(r.relation, [...(byRelative.get(r.relation) ?? []), r]);
+  // Only the parents and the four grandparents are shown: siblings, aunts, uncles, cousins, children and everyone
+  // further out are left off the page, with or without a diagnosis. The donor's own rows go to the personal health
+  // record instead (`zhDonorHistory`), so the two sections do not repeat each other.
+  for (const r of rows) if (shown.has(zhRelative(r.relation).name)) byRelative.set(r.relation, [...(byRelative.get(r.relation) ?? []), r]);
   return [...byRelative.entries()].map(([relation, rs]) => {
     const { name, note } = zhRelative(relation);
     const deathAge = note.match(/^(\d+)岁去世$/)?.[1];
@@ -311,6 +405,17 @@ export function zhFamily(rows: FamilyRow[], diagnosis: Translate, phrase: Transl
 }
 
 /** Whether a family line says nothing but "未报告显著疾病", after an optional age note. */
+/**
+ * The donor's own diagnoses from the family table, as one line for the personal health record ("哮喘：童年时确诊；…").
+ * Empty when the table has no donor row or it reports nothing.
+ */
+export function zhDonorHistory(rows: FamilyRow[], diagnosis: Translate, phrase: Translate): string {
+  // A row that only says "DONOR None" (in either language) reports nothing either.
+  const empty = (t: string) => nothingReported(t) || /^(?:捐献者|donor)?\s*(?:无|none)[。.]?$/i.test(t.trim());
+  const texts = zhFamily(rows, diagnosis, phrase, DONOR).map((f) => f.text).filter((t) => !empty(t));
+  return texts.join("");
+}
+
 export const nothingReported = (text: string) => new RegExp(`^(?:[^；：]*；)?${NOTHING_REPORTED}。$`).test(text);
 
 export function zhRisk(topics: string[]): string[] {
@@ -414,12 +519,20 @@ export const LANGUAGES: Record<string, string> = {
 };
 const map = (table: Record<string, string>, xs: string[]) => xs.map((x) => table[x] ?? x);
 const NONE = /^(none|n\/a|no)\.?$/i;
+/**
+ * A GPA is printed only when it is 3.5 or above on the 4-point scale (a weighted GPA runs to 5). Lower ones, and answers
+ * on another scale or in words ("87%", "92", "7.4", "Pass"), are left off the page.
+ */
+export function shownGpa(gpa: string | null | undefined): boolean {
+  const m = (gpa ?? "").trim().match(/^(\d+(?:\.\d+)?)\+?$/);
+  return !!m && Number(m[1]) >= 3.5 && Number(m[1]) <= 5;
+}
 
 /** Questionnaire answers with free text already in Chinese where a translation exists (`t` falls back to English). */
 export type QuestionnaireView = Partial<Questionnaire>;
 
 export function zhEducation(q: QuestionnaireView, raw: (k: keyof Questionnaire) => string, fallbackDegree: string): { label: string; value: string }[] {
-  const t = (k: keyof Questionnaire) => tidy(raw(k));
+  const t = (k: keyof Questionnaire) => preferTerms(tidy(raw(k)));
   const degrees = [...(q.degrees ?? [])].sort((a, b) => DEGREE_RANK.indexOf(a) - DEGREE_RANK.indexOf(b));
   const degreeText = degrees.length ? map(DEGREE, degrees).join("、") : fallbackDegree;
   const study = [
@@ -429,15 +542,14 @@ export function zhEducation(q: QuestionnaireView, raw: (k: keyof Questionnaire) 
     t("otherDegrees") && t("otherDegrees"),
   ].filter(Boolean);
   const occupation = [
+    // Current occupation only: past jobs (`pastJobs`) are deliberately left out of the profile.
     q.fullTimeStudent === "Yes" ? "全日制学生" : t("occupation"),
-    t("pastJobs") && t("pastJobs") !== t("occupation") && `曾任：${t("pastJobs")}`,
     q.military === "Yes" && "有服役经历",
   ].filter(Boolean);
+  // The GPA has a row of its own; honours and awards follow in the next.
+  const gpa = [shownGpa(q.hsGpa) && `高中 ${q.hsGpa}`, shownGpa(q.collegeGpa) && `大学 ${q.collegeGpa}`, shownGpa(q.gradGpa) && `研究生 ${q.gradGpa}`].filter(Boolean);
   const grades = [
-    q.hsGpa && `高中GPA ${q.hsGpa}`,
-    q.collegeGpa && `大学GPA ${q.collegeGpa}`,
-    q.gradGpa && `研究生GPA ${q.gradGpa}`,
-    q.honors && !NONE.test(q.honors) && `荣誉：${t("honors")}`,
+    q.honors && !NONE.test(q.honors) && t("honors"),
     q.academicAwards && !NONE.test(q.academicAwards) && t("academicAwards"),
   ].filter(Boolean);
   const skills = [
@@ -449,9 +561,11 @@ export function zhEducation(q: QuestionnaireView, raw: (k: keyof Questionnaire) 
   ].filter(Boolean);
   return [
     { label: "学历 / 专业", value: study.join("；") },
-    { label: "学校", value: ["未披露", t("minors") && `辅修：${t("minors")}`].filter(Boolean).join("；") },
-    { label: "职业经历", value: occupation.join("；") },
-    { label: "学业成绩", value: grades.join("；") },
+    // Both banks withhold the school's name, so there is no 学校 row: a minor is shown under its own label.
+    { label: "辅修", value: t("minors") },
+    { label: "职业", value: occupation.join("；") },
+    { label: "GPA", value: gpa.join("；") },
+    { label: "学业荣誉", value: grades.join("；") },
     { label: "技能 / 运动", value: skills.join("；") },
   ];
 }

@@ -1,3 +1,4 @@
+import { ETHNICITY_LABEL } from "@/lib/records/ethnicity";
 import type { ProfileModel } from "./model";
 
 /** Image bytes (JPEG) by media id; missing ids render as empty frames. */
@@ -17,6 +18,10 @@ body{background:#e9ecea;color:var(--ink);font-family:"Noto Sans SC","PingFang SC
 .top{display:flex;justify-content:space-between;align-items:baseline;margin-top:.28in}
 .brand{font-size:21px;letter-spacing:.2px}
 .tag{font-size:10.5px;color:var(--muted);letter-spacing:.4px;margin-right:1.2in}
+.badges{position:absolute;top:.2in;right:.55in;display:flex;gap:10px}
+.badge{display:flex;flex-direction:column;align-items:center;width:46px;font-size:9px;color:var(--muted)}
+.badge svg,.badge .seal{width:28px;height:28px;margin-bottom:4px}
+.badge .seal{border-radius:5px;background:#b23a2e;color:#fff;font-size:10px;line-height:1.15;display:flex;flex-direction:column;align-items:center;justify-content:center}
 h1{font-size:28px;font-weight:400;margin:6px 0 12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
 .photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
 .photos .p{width:100%;aspect-ratio:290/300;object-fit:contain;display:block}
@@ -75,6 +80,15 @@ h1{font-size:28px;font-weight:400;margin:6px 0 12px;padding-bottom:12px;border-b
 @media print{body{background:#fff}.page{margin:0;box-shadow:none;break-after:page;min-height:11in}}
 `;
 
+const STAR = `<svg viewBox="0 0 20 20" fill="none" stroke="#1f4fa3" stroke-width="1.3"><polygon points="10,1.5 17.4,14.3 2.6,14.3"/><polygon points="10,18.5 2.6,5.7 17.4,5.7"/></svg>`;
+/** Ethnicity badges for the header's top-right corner (same as the PDF): Star of David, or a red 东亚 seal. */
+function badges(m: ProfileModel): string {
+  if (!m.ethnicity.length) return "";
+  return `<div class="badges">${m.ethnicity
+    .map((t) => `<div class="badge">${t === "jewish" ? STAR : `<div class="seal"><span>东</span><span>亚</span></div>`}${ETHNICITY_LABEL[t]}</div>`)
+    .join("")}</div>`;
+}
+
 function page1(m: ProfileModel, images: ProfileImages): string {
   // The photos there are, centred at the template's size; three empty frames when there are none.
   const frames = (list: ProfileModel["adultPhotos"], cls: string) =>
@@ -85,9 +99,10 @@ function page1(m: ProfileModel, images: ProfileImages): string {
   const basics = m.basics.map((b) => `<div><dt>${esc(b.label)}</dt><dd>${esc(b.value)}</dd></div>`).join("");
   const edu = m.education.length
     ? `<div class="card"><dl class="kv">${m.education.map((e) => `<dt>${esc(e.label)}</dt><dd>${esc(e.value)}</dd>`).join("")}</dl></div>`
-    : `<p class="empty">暂无教育与职业信息。</p>`;
-  const interests = m.interests.length ? m.interests.map((p) => `<p class="para">${esc(p)}</p>`).join("") : `<p class="empty">暂无。</p>`;
+    : "";
+  const interests = m.interests.length ? m.interests.map((p) => `<p class="para">${esc(p)}</p>`).join("") : "";
   return `<section class="page${m.dense.page1 ? " dense" : ""}">
+  ${badges(m)}
   <div class="top"><div class="brand">Babiology Family</div><div class="tag">DONOR PROFILE / ${esc(m.donorNo)}</div></div>
   <h1>Donor ${esc(m.donorNo)}${m.title ? ` / ${esc(m.title)}` : ""}</h1>
   <div class="photos${few(m.adultPhotos.length)}">${adults}</div>
@@ -96,10 +111,8 @@ function page1(m: ProfileModel, images: ProfileImages): string {
     <div class="kids"><div class="row${few(m.childPhotos.length)}">${kids}</div><div class="cap">童年照片</div></div>
     <dl class="basics">${basics}</dl>
   </div>
-  <div class="sec"><h2>教育与职业</h2><small>EDUCATION &amp; WORK</small></div>
-  ${edu}
-  <div class="sec"><h2>兴趣与个人亮点</h2><small>INTERESTS &amp; PERSONALITY</small></div>
-  ${interests}
+  ${edu && `<div class="sec"><h2>教育与职业</h2><small>EDUCATION &amp; WORK</small></div>${edu}`}
+  ${interests && `<div class="sec"><h2>兴趣与个人亮点</h2><small>INTERESTS &amp; PERSONALITY</small></div>${interests}`}
   <div class="foot"><span>Babiology Family</span><span>Donor ${esc(m.donorNo)} | 1 / 2</span></div>
 </section>`;
 }
@@ -113,21 +126,19 @@ function page2(m: ProfileModel): string {
           .join("")}</table><p class="note">${esc(c.note)}</p></div>`
       : `<div class="carrier"><h3>${esc(c.heading)}</h3><p class="note">${esc(c.note)}</p></div>`;
   const health = m.personalHealth.length
-    ? `<dl class="health">${m.personalHealth.map((h) => `<dt>${esc(h.label)}</dt><dd>${esc(h.text)}</dd>`).join("")}</dl>`
-    : `<p class="empty">暂无个人健康记录（病史报告尚未采集或解析）。</p>`;
+    ? `<dl class="health">${m.personalHealth.map((h) => `<dt>${esc(h.label)}</dt><dd>${esc(h.text).replace(/\n/g, "<br>")}</dd>`).join("")}</dl>`
+    : "";
   const family = m.familyHistory.length
     ? `<table class="fam">${m.familyHistory.map((f) => `<tr><td class="r">${esc(f.relation)}</td><td>${esc(f.text)}</td></tr>`).join("")}</table>`
-    : `<p class="empty">暂无家族病史摘要。</p>`;
+    : "";
   const risk = m.riskAssessment.length ? `<div class="risk">${m.riskAssessment.map((r) => `<p>原报告评估：${esc(r)}</p>`).join("")}</div>` : "";
   return `<section class="page${m.dense.page2 ? " dense" : ""}${m.dense.page2 > 1 ? " tight" : ""}">
+  ${badges(m)}
   <div class="top"><div class="brand">Babiology Family</div><div class="tag">DONOR PROFILE / ${esc(m.donorNo)}</div></div>
   <h1>健康与遗传资料</h1>
-  <div class="sec" style="margin-top:0"><h2>遗传携带筛查</h2><small>GENETIC CARRIER SCREENING</small></div>
-  ${carrier}
-  <div class="sec"><h2>个人健康记录</h2><small>PERSONAL HEALTH</small></div>
-  ${health}
-  <div class="sec"><h2>家族病史摘要</h2><small>FAMILY HISTORY</small></div>
-  ${family}
+  ${c.heading ? `<div class="sec" style="margin-top:0"><h2>遗传携带筛查</h2><small>GENETIC CARRIER SCREENING</small></div>${carrier}` : ""}
+  ${health && `<div class="sec"><h2>个人健康记录</h2><small>PERSONAL HEALTH</small></div>${health}`}
+  ${family && `<div class="sec"><h2>家族病史摘要</h2><small>FAMILY HISTORY</small></div>${family}`}
   ${risk}
   <p class="src">${esc(m.sources)}</p>
   <div class="foot"><span>Babiology Family</span><span>Donor ${esc(m.donorNo)} | 2 / 2</span></div>

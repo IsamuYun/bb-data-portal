@@ -9,7 +9,7 @@ import { readFormPages, type FormPage, type TextItem } from "@/lib/donor-profile
  * tell rows apart in the newer layouts), falling back to vertical gaps when a PDF has no drawn cells. Output follows the cryobank GTS fields — `gtsCarriers: []` = none found, `null` = not extracted —
  * so the profile's carrier block works unchanged; every row is kept in `geneticTests`.
  */
-export const FAIRFAX_GENETIC_PARSER_VERSION = 3;
+export const FAIRFAX_GENETIC_PARSER_VERSION = 6;
 
 export type GeneticTest = { section: string; test: string; result: string; comments: string };
 export type FairfaxGenetic = {
@@ -121,8 +121,15 @@ const PANEL = /\d+\s*diseases/i;
 const RESIDUAL_NOTE = /\s*Personalized residual risk by gene is in the attached report\.?/i;
 /** A result that reports nothing to follow up (karyotype, hemoglobin, single-gene and panel tests). */
 const CLEAR = /^(negative|normal|non[- ]?carrier|no carrier mutations|no diagnostic sequence|no pathogenic|not detected)\b/i;
-/** Start of one finding: "Carrier:", "Silent Carrier:", "Possible Carrier:", "Increased Carrier Risk:", "Increased Risk of being a Carrier of". */
-const FINDING = /\b(?:(Silent|Possible)\s+Carrier\s*:|(Increased\s+Carrier\s+Risk)\s*:|(Increased\s+Risk\s+of\s+being\s+a\s+Carrier)\s+of\b|Carrier\s*:)/gi;
+/**
+ * Start of one finding: "Carrier:", "Silent Carrier:", "Possible Carrier:", "Increased Carrier Risk:", "Increased Risk
+ * of being a Carrier of" / "Increased risk to be a carrier for" (or with a colon), and the same with "for" ("CARRIER for Usher Syndrome…",
+ * "POSSIBLE CARRIER for …", "Duplication carrier for Alpha thalassemia").
+ */
+const FINDING =
+  /\b(?:(Silent|Possible)\s+Carrier\s*(?::|for\b)|(Duplication)\s+Carrier\s+for\b|(Increased\s+Carrier\s+Risk\s*:|Increased\s+Risk\s+(?:of\s+being|to\s+be)\s+a\s+Carrier\s*(?::|of\b|for\b))|(?<!\b(?:not|non)[- ]?a?\s?)Carrier\s*(?::|for\b))/gi;
+/** A single-disease row whose whole result is the status: test "Biotinidase Deficiency (BTD)", result "Carrier". */
+const BARE_CARRIER = /^(?:(Silent|Possible)\s+)?Carrier\.?$/i;
 /** Where the list of findings ends. */
 const TAIL = /\s*\(?\s*(?:Negative for (?:all |other )?genes\b.*|see (?:the )?report attached.*|see DNA results.*)$/i;
 const GENE = /^[A-Z][A-Z0-9]{1,9}(?:\s*[/,]\s*[A-Z][A-Z0-9]{1,9})*$/;
@@ -141,7 +148,7 @@ export function parseFinding(text: string, result: string): FairfaxCarrier {
     const sym = g[1].replace(/[-\s]*related$/i, "").trim();
     if (GENE.test(sym)) {
       gene = sym.replace(/\s*\/\s*/g, "/").replace(/\s*,\s*/g, ", ");
-      variant = t.slice(g.index! + g[0].length).replace(/^[\s\-–]+/, "").trim();
+      variant = t.slice(g.index! + g[0].length).replace(/^[\s\-–.]+/, "").trim();
       t = t.slice(0, g.index).trim();
       break;
     }
@@ -161,7 +168,9 @@ export function findingsOf(result: string): FairfaxCarrier[] {
   const marks = [...result.matchAll(FINDING)];
   return marks.map((m, i) => {
     const end = i + 1 < marks.length ? marks[i + 1].index! : result.length;
-    const kind = m[1] ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} Carrier` : m[2] || m[3] ? "Increased Carrier Risk" : "Carrier";
+    const [, soft, dup, risk] = m;
+    // "Duplication" counts only in "Duplication carrier for …": before "Carrier:" it is the end of the previous sentence.
+    const kind = soft ? `${soft[0].toUpperCase()}${soft.slice(1).toLowerCase()} Carrier` : dup ? "Duplication Carrier" : risk ? "Increased Carrier Risk" : "Carrier";
     return parseFinding(result.slice(m.index! + m[0].length, end).replace(TAIL, ""), kind);
   });
 }
@@ -184,7 +193,14 @@ export function fairfaxGeneticFromPages(pages: FormPage[]): FairfaxGenetic {
   const panel = rows.find((r) => PANEL.test(r.test));
   // Findings anywhere in the table (the panel, hemoglobin evaluation, special testing). With none, "no carriers" needs
   // every row to read as clear; a wording not seen yet leaves the block for manual review instead of being guessed.
-  const carriers = dedupe(rows.flatMap((r) => findingsOf(r.result)));
+  const carriers = dedupe(
+    rows.flatMap((r) => {
+      const bare = r.result.match(BARE_CARRIER);
+      // The disease is then in the test column; a panel row never reads this way.
+      if (bare && !PANEL.test(r.test)) return [parseFinding(r.test, bare[1] ? `${bare[1][0].toUpperCase()}${bare[1].slice(1).toLowerCase()} Carrier` : "Carrier")];
+      return findingsOf(r.result);
+    }),
+  );
   const clear = rows.length > 0 && rows.every((r) => CLEAR.test(r.result));
   const found = carriers.length ? carriers : clear ? [] : null;
   return {

@@ -162,7 +162,19 @@ export const jobRuns = pgTable("job_runs", {
 export type ManualCarrier = { gene: string; disease: string; diseaseEn?: string; status?: string };
 /** Hand-curated carrier screening: `none` = no carriers found, `carrier` = the listed rows. */
 export type ManualCarriers = { kind: "none" | "carrier"; panel: string; items: ManualCarrier[]; updatedAt: string };
-export type RecordManual = { carriers?: ManualCarriers };
+export type RecordManual = {
+  carriers?: ManualCarriers;
+  /** Chinese wording of the profile's 职业 row for this donor, replacing the translated `occupation` (must stay true to the source's occupation / past jobs). */
+  occupation?: string;
+  /** Chinese title line next to the donor number on the profile, replacing the translated title / occupation. */
+  title?: string;
+  /** Chinese introduction (paragraphs separated by a blank line) replacing the translated `about` on the profile. */
+  about?: string;
+  /** Leave the 学历 / 专业 row off this donor's profile. */
+  hideEducation?: boolean;
+  /** Hand-written family-history lines by relative as the profile names them ("外祖父"), replacing the generated wording. */
+  family?: Record<string, string>;
+};
 
 /**
  * Carrier screening outcome per record, same rule as the profile export (lib/profile/model.ts): the hand-curated
